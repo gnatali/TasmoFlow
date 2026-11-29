@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // TasmoFlow automations, the gateway's side seen from the interface: read the automations and the
-// engine's state (/api/automations), save them (tf_auto.json, the source of truth, and the Berry
-// generated from it, auto_gen.js), restore the previous version. The API is extension/tf_auto.be;
+// engine's state (/api/automations), save them (tf_automations.json, the source of truth, and the Berry
+// generated from it, auto_gen.js), restore the previous version. The API is extension/tf_automations.be;
 // files are sent in base64 pieces like an update (update.js), the gateway's request body being
 // limited to 3 KB.
 import { S, get, post, current } from './state.js';

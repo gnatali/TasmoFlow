@@ -126,7 +126,10 @@ export function AutoSection() {
   useEffect(() => { if (!st) loadAutos(); }, [s.gw]);
   useEffect(() => { if (!s.products) loadProducts(); }, [s.tuya && s.tuya.state, !s.products]);
   if (!st) return html`<p class="q">${t('loading')}</p>`;
-  if (st.failed) return html`<p class="note">${t('au_noApi')}</p>`;
+  // an unknown route gets "Unsupported" (tf_http.be, not JSON): 'HTTP 500' alone; any other
+  // failure is the gateway's reason (e.g. 'module': tf_auto.be not loaded, the log says why)
+  if (st.failed) return html`<p class="note">${t(/^HTTP (404|500)$/.test(st.failed) ? 'au_noApi' : 'au_apiErr')} (${st.failed})</p>
+    <button onClick=${() => { S.set({ autos: null }); loadAutos(); }}>${t('au_retry')}</button>`;
   const list = st.list;
   const save = async next => {
     setBusy(true);

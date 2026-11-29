@@ -6,10 +6,10 @@
 # Loaded (without cache) at the first /api/automations* request, dropped with the server: the
 # automations themselves run without it (tasmoflow.be, start_auto(), and tf_autolib.be).
 #
-# Two files on the gateway's file system: /tf_auto.json, the automations (the source of truth,
-# written and read by the interface) and /tf_auto.be, the Berry the interface generated from them
+# Two files on the gateway's file system: /tf_automations.json, the automations (the source of truth,
+# written and read by the interface) and /tf_automations.be, the Berry the interface generated from them
 # (app/src/auto_gen.js), which the gateway runs. Routes (all need the `t` token):
-#   /api/automations                    {"ok":true,"loaded":bool,"error":text or null,"bak":bool,"autos":<tf_auto.json>}
+#   /api/automations                    {"ok":true,"loaded":bool,"error":text or null,"bak":bool,"autos":<tf_automations.json>}
 #   POST /api/automations_put?f=json|be&off=&size=   one piece (base64 in the body) of <file>.new; the
 #                                first (off=0) starts it, the others must follow (body: 3 KB at most)
 #   /api/automations_apply?json=&be=    checks both .new files' sizes and that the Berry compiles, keeps
@@ -24,8 +24,8 @@ import string
 import path
 
 class tf_auto
-  static var JSON = "/tf_auto.json"
-  static var BE = "/tf_auto.be"
+  static var JSON = "/tf_automations.json"
+  static var BE = "/tf_automations.be"
   static var MAX_SIZE = 16384           # bytes of each file: the Berry is read whole to be compiled (no PSRAM)
 
   var tf                                # the tasmoflow instance

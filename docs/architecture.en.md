@@ -775,7 +775,7 @@ Plan (v0.2 step 1, **written**, to check on the gateway: the **Rules** screen, `
 Started on 23 November 2026 (Guillaume's choice), from the specification (F3.2 to F3.8, F3.11,
 "Moteur d'actions"): what a Tasmota rule set cannot do, run on the gateway with the browser closed.
 
-- **Source of truth**: the automations in JSON (`tf_auto.json` on the gateway, step 2). Format and
+- **Source of truth**: the automations in JSON (`tf_automations.json` on the gateway, step 2). Format and
   generator: `app/src/auto_gen.js`. An automation has triggers (any of them starts it: a Zigbee
   attribute, by address and by name so that `SetOption83` does not matter; **a DP of a given Tuya
   device**, which a Tasmota rule cannot single out; a Tuya device connecting; any Tasmota trigger), an
@@ -783,7 +783,9 @@ Started on 23 November 2026 (Guillaume's choice), from the specification (F3.2 t
   (commands, and **delays**: the next steps later, with *restart* for "off 5 minutes after the last
   motion"). Simple rules stay in the sentence editor (`Rule1` to `Rule3`).
 - **Generator in the browser** (saves the gateway's memory): the enabled automations without error
-  become `/tf_auto.be`, a function that registers each trigger through `extension/tf_autolib.be`
+  become `/tf_automations.be` (not `/tf_auto.be`, renamed on 29 November 2026: Berry's `import` looks
+  first in the caller's folder, `be_module.c` `load_package()`, so with a `.tapp` at the root that file
+  would have been loaded instead of the API module `tf_auto`), a function that registers each trigger through `extension/tf_autolib.be`
   (`on`, `zb`, `tuya`, `tuyaconn`, `cmd`, `later`, `zbget`, `tuyaget`, `cmp`, `stop`). Every rule gets
   its own id: `tasmota.add_rule(pattern, f, id)` first removes a rule with the same pattern and id
   (`tasmota_class.be`), so two automations on the `Tuya` event would replace each other. `stop()`
@@ -798,11 +800,11 @@ Started on 23 November 2026 (Guillaume's choice), from the specification (F3.2 t
   generated for `tests/auto_sample.js`'s automations with `tf_autolib.be` (and its minified copy of
   the `.tapp`), fires events, moves time on, and checks the commands sent, the restarted delay, the
   conditions and `stop()`.
-- **On the gateway** (step 2, 23 November 2026): `tasmoflow.be` `start_auto()` runs `/tf_auto.be` at
+- **On the gateway** (step 2, 23 November 2026): `tasmoflow.be` `start_auto()` runs `/tf_automations.be` at
   boot (browser closed) and after each change, removing the previous rules and delays first; without
   that file nothing is loaded (no RAM at rest). An automation's exception is logged, not raised:
   `tasmota_class.be` runs neither rules nor timers under `try`, and one exception would skip the other
-  rules of the event (`tf_autolib.safe()`). The API is `extension/tf_auto.be` (loaded at the first
+  rules of the event (`tf_autolib.safe()`). The API is `extension/tf_automations.be` (loaded at the first
   request, freed with the server): `/api/automations` (state and the JSON), `/api/automations_put`
   (base64 pieces of `<file>.new`, as an update), `/api/automations_apply` (sizes, the Berry compiled
   with `compile()` before anything is replaced, then the current files kept as `.bak` and the new

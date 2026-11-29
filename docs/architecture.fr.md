@@ -830,7 +830,7 @@ Commencées le 23 novembre 2026 (choix de Guillaume), d'après le cahier des cha
 F3.11, « Moteur d'actions ») : ce qu'un jeu de règles Tasmota ne sait pas faire, exécuté sur la
 passerelle, navigateur fermé.
 
-- **Source de vérité** : les automatisations en JSON (`tf_auto.json` sur la passerelle, étape 2).
+- **Source de vérité** : les automatisations en JSON (`tf_automations.json` sur la passerelle, étape 2).
   Format et générateur : `app/src/auto_gen.js`. Une automatisation a des déclencheurs (n'importe
   lequel la lance : un attribut Zigbee, par adresse et par nom pour que `SetOption83` n'importe pas ;
   **un DP d'un appareil Tuya donné**, qu'une règle Tasmota ne sait pas isoler ; un appareil Tuya qui
@@ -839,7 +839,10 @@ passerelle, navigateur fermé.
   étapes suivantes plus tard, avec *relancer* pour « éteindre 5 minutes après le dernier
   mouvement »). Les règles simples restent dans l'éditeur de phrases (`Rule1` à `Rule3`).
 - **Générateur dans le navigateur** (il économise la mémoire de la passerelle) : les
-  automatisations actives et sans erreur deviennent `/tf_auto.be`, une fonction qui inscrit chaque
+  automatisations actives et sans erreur deviennent `/tf_automations.be` (et non `/tf_auto.be`, renommé
+  le 29 novembre 2026 : l'`import` de Berry cherche d'abord dans le dossier de l'appelant, `be_module.c`
+  `load_package()`, donc avec une `.tapp` à la racine ce fichier aurait été chargé à la place du module
+  d'API `tf_auto`), une fonction qui inscrit chaque
   déclencheur par `extension/tf_autolib.be` (`on`, `zb`, `tuya`, `tuyaconn`, `cmd`, `later`, `zbget`,
   `tuyaget`, `cmp`, `stop`). Chaque règle a son propre identifiant : `tasmota.add_rule(motif, f, id)`
   retire d'abord une règle de même motif et même identifiant (`tasmota_class.be`), donc deux
@@ -856,11 +859,11 @@ passerelle, navigateur fermé.
   de la `.tapp`), envoie des événements, avance le temps, et vérifie les commandes envoyées, le délai
   relancé, les conditions et `stop()`.
 - **Sur la passerelle** (étape 2, 23 novembre 2026) : `start_auto()` de `tasmoflow.be` exécute
-  `/tf_auto.be` au démarrage (navigateur fermé) et après chaque changement, en retirant d'abord les
+  `/tf_automations.be` au démarrage (navigateur fermé) et après chaque changement, en retirant d'abord les
   règles et délais précédents ; sans ce fichier rien n'est chargé (pas de RAM au repos). L'exception
   d'une automatisation est notée au journal, pas levée : `tasmota_class.be` n'exécute ni les règles ni
   les minuteries sous `try`, et une exception sauterait les autres règles de l'événement
-  (`tf_autolib.safe()`). L'API est `extension/tf_auto.be` (chargée à la première requête, libérée avec
+  (`tf_autolib.safe()`). L'API est `extension/tf_automations.be` (chargée à la première requête, libérée avec
   le serveur) : `/api/automations` (état et JSON), `/api/automations_put` (morceaux base64 de
   `<fichier>.new`, comme une mise à jour), `/api/automations_apply` (tailles, Berry compilé par
   `compile()` avant tout remplacement, puis fichiers actuels gardés en `.bak` et nouveaux démarrés ;

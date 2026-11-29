@@ -3,8 +3,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-only
 ###################################################################################
-# The interface turns each automation (tf_auto.json, the source of truth) into Berry
-# (app/src/auto_gen.js) and the gateway runs it: /tf_auto.be returns a function that takes
+# The interface turns each automation (tf_automations.json, the source of truth) into Berry
+# (app/src/auto_gen.js) and the gateway runs it: /tf_automations.be returns a function that takes
 # an instance of this class and registers its rules through it. Everything it registers is
 # recorded, so that stop() removes it before a new version is loaded.
 #
