@@ -8,7 +8,7 @@ const esbuild = require('esbuild');
 const SRC = path.join(__dirname, '..', 'app', 'src');
 // the modules are plain ES modules: bundle them to CommonJS for Node
 const out = esbuild.buildSync({
-  stdin: { contents: "export * from './rules_model.js'; export * from './rules_lint.js'; export * from './rules_devices.js'; export * from './rules_conflicts.js'; export * from './rules_guided_model.js'; export * from './tuya_model.js'; export * from './tuya_colour.js'; export * from './rename_model.js';", resolveDir: SRC },
+  stdin: { contents: "export * from './rules_model.js'; export * from './rules_lint.js'; export * from './rules_devices.js'; export * from './rules_conflicts.js'; export * from './rules_guided_model.js'; export * from './tuya_model.js'; export * from './tuya_colour.js'; export * from './rename_model.js'; export * from './sheet_model.js'; export * from './auto_gen.js'; export * from './auto_model.js';", resolveDir: SRC },
   loader: { '.css': 'text' }, define: { __BUILD__: '""' },
   bundle: true, format: 'cjs', write: false, logLevel: 'silent'
 }).outputFiles[0].text;
@@ -19,7 +19,7 @@ globalThis.document = { documentElement: {} };
 globalThis.window = { addEventListener() {} };      // rules.js (reached through tuya.js, rename.js) listens for beforeunload
 const m = { exports: {} };
 new Function('module', 'exports', out)(m, m.exports);
-const { renameRefs, nameError, controlsFor, sendName, lightControls, arcValue, parseColour, formatColour, colourToRgb, findConflicts, commandInfo, zbKey, zbTriggers, zbActions, tuyaActions, describeSubject, describeCommand, usableKey, tuyaTriggers, describeTrigger, describeConnection, triggersOf, flatRule, guidedDevices, seenValues, triggerOptions, learn, guidedBlock, parseRuleSet, serializeRuleSet, parseBlock, serializeBlock, edited, newBlock, parseCommands, writeCommands, lintRule, splitBlocks } = m.exports;
+const { renameRefs, nameError, controlsFor, sendName, lightControls, arcValue, parseColour, formatColour, colourToRgb, findConflicts, commandInfo, zbKey, zbTriggers, zbActions, tuyaActions, describeSubject, describeCommand, usableKey, tuyaTriggers, describeTrigger, describeConnection, keyMismatch, seenAttrs, zbTriggerAttrs, triggersOf, flatRule, guidedDevices, seenValues, triggerOptions, learn, guidedBlock, parseRuleSet, serializeRuleSet, parseBlock, serializeBlock, edited, newBlock, parseCommands, writeCommands, lintRule, splitBlocks, sheetRows, showValue, identity, parentOf, zbIdentity, zbProduct, zbLink, zbRows, ruleRefs, matchProducts, confidence, catalogueText, tuyaDps, ZB_SET, zbControls, generate, autoErrors, q, newId, fromKey, keyOf, splitRule, cmpOf, autoGroups, describe, duration, blankAuto } = m.exports;
 
 let n = 0;
 const ok = (name, f) => { f(); n++; };
@@ -162,16 +162,60 @@ ok('Zigbee key: name only with SetOption83 and a name', () => {
   assert.strictEqual(zbKey(devs['0x1A2B'], false), '0x1A2B');
   assert.strictEqual(zbKey(devs['0x3C4D'], true), '0x3C4D');
 });
-ok('Zigbee triggers: attributes, addresses, names with a space left out', () => {
+ok('Zigbee triggers: attributes, addresses, names with a space kept', () => {
   let r = zbTriggers(devs, false);
   assert.strictEqual(r.skipped, 0);
   const all = r.groups.flatMap(g => g.items.map(i => i.value));
   assert.deepStrictEqual(all.sort(), ['ZbReceived#0x1A2B#BatteryPercentage', 'ZbReceived#0x1A2B#Click', 'ZbReceived#0x3C4D#Dimmer',
     'ZbReceived#0x3C4D#Power', 'ZbReceived#0x5E6F#Temperature']);
   r = zbTriggers(devs, true);
-  assert.strictEqual(r.skipped, 1);                                    // "Capteur bureau" has a space
-  assert.ok(r.groups.flatMap(g => g.items.map(i => i.value)).includes('ZbReceived#Bouton#Click'));
-  assert.ok(!usableKey('Capteur bureau') && usableKey('Bouton'));
+  assert.strictEqual(r.skipped, 0);                                    // Tasmota takes a trigger up to " DO ": spaces are fine
+  const named = r.groups.flatMap(g => g.items.map(i => i.value));
+  assert.ok(named.includes('ZbReceived#Bouton#Click') && named.includes('ZbReceived#Capteur bureau#Temperature'));
+  assert.ok(usableKey('Capteur bureau') && usableKey('Bouton') && usableKey('Lumière entrée'));
+  for (const k of ['Prise#2', 'A=B', 'a<b', 'x|y', 'say "hi"', "l'entrée", ' Lampe', 'Lampe ', 'Lampe  salon', 'Lampe do salon', 'Haut or bas', 'Fin endon'])
+    assert.ok(!usableKey(k), k);
+});
+ok('Zigbee triggers of a button: Power though ZbInfo keeps only its battery, and what was seen', () => {
+  // an SNZB-01P as Tasmota's ZbInfo gives it (Guillaume's gateway, 21 November 2026)
+  const btn = { '0x922D': { addr: '0x922D', name: 'Interrupteur Entrée', attrs: { Device: '0x922D', Name: 'Interrupteur Entrée', IEEEAddr: '0xF044D3FFFE9BE8C4',
+    ModelId: 'SNZB-01P', Manufacturer: 'eWeLink', Endpoints: [1], Config: [], Reachable: false, BatteryPercentage: 100,
+    BatteryLastSeenEpoch: 1795278874, LastSeen: 727, LastSeenEpoch: 1795297826, LinkQuality: 102 } } };
+  assert.deepStrictEqual(zbTriggerAttrs(btn['0x922D']), ['Power', 'BatteryPercentage']);
+  const r = zbTriggers(btn, true, { connected: 'connecté' });
+  assert.deepStrictEqual(r.groups[0].items.map(i => i.value), ['ZbReceived#Interrupteur Entrée#Power', 'ZbReceived#Interrupteur Entrée#BatteryPercentage', 'ZbState#ShortAddr']);
+  // seen in the event stream and in the rule sets (by address or by name, any case)
+  const seen = seenAttrs(btn, [{ type: 'zigbee', device: '0x922D', attrs: { Device: '0x922D', Action: 'single', LinkQuality: 90 } }, { type: 'tuya', device: 'x' }],
+    { rules: [{ text: 'on ZbReceived#0x922d#Power=1 do Power1 on endon on ZbReceived#interrupteur entrée#Hold do Power2 on endon on ZbReceived#0x1111#Power do x endon' }] });
+  assert.deepStrictEqual([...seen['0x922d']].sort(), ['Action', 'Hold', 'Power']);
+  assert.deepStrictEqual(zbTriggerAttrs(btn['0x922D'], seen), ['BatteryPercentage', 'Action', 'Power', 'Hold']);
+  assert.deepStrictEqual(guidedDevices(btn, false, seen).list[0].attrs, zbTriggerAttrs(btn['0x922D'], seen));   // the guided mode offers the same
+  // a sensor keeps its readings, without Power; nothing reported: Power
+  assert.deepStrictEqual(zbTriggerAttrs({ addr: '0x1', attrs: { Temperature: 20, BatteryPercentage: 50 } }), ['Temperature', 'BatteryPercentage']);
+  assert.deepStrictEqual(zbTriggerAttrs({ addr: '0x2', attrs: {} }), ['Power']);
+});
+ok('Zigbee trigger with a space in the name: read as a sentence, written back the same', () => {
+  const t = 'on ZbReceived#Capteur bureau#Temperature>25 do Power1 on endon';
+  const b = parseBlock(t);
+  assert.deepStrictEqual([b.kind, b.subject, b.op, b.value], ['sentence', 'ZbReceived#Capteur bureau#Temperature', '>', '25']);
+  assert.strictEqual(serializeBlock(b), t);
+  assert.strictEqual(parseBlock('on ZbReceived#Capteur bureau#Temperature do Power1 on endon').subject, 'ZbReceived#Capteur bureau#Temperature');
+  assert.strictEqual(describeSubject('ZbReceived#Capteur bureau#Temperature', devs, true), 'Capteur bureau · Temperature');
+});
+ok('Zigbee trigger key that SetOption83 makes wrong: found, with its fix', () => {
+  // SetOption83 on: Tasmota writes the name, a trigger by address never fires
+  assert.deepStrictEqual(keyMismatch('ZbReceived#0x1A2B#Click', devs, true), { want: 'name', device: 'Bouton', fixed: 'ZbReceived#Bouton#Click' });
+  assert.deepStrictEqual(keyMismatch('ZbReceived#0x5E6F#Temperature', devs, true).fixed, 'ZbReceived#Capteur bureau#Temperature');
+  // off: the address is written, a trigger by name never fires
+  assert.deepStrictEqual(keyMismatch('ZbReceived#bouton#Click', devs, false), { want: 'addr', device: 'Bouton', fixed: 'ZbReceived#0x1A2B#Click' });
+  // right ones, an unnamed device, other triggers
+  assert.strictEqual(keyMismatch('ZbReceived#Bouton#Click', devs, true), null);
+  assert.strictEqual(keyMismatch('ZbReceived#0x1A2B#Click', devs, false), null);
+  assert.strictEqual(keyMismatch('ZbReceived#0x3C4D#Power', devs, true), null);
+  assert.strictEqual(keyMismatch('ZbReceived#0x9999#Power', devs, true), null);
+  assert.strictEqual(keyMismatch('Power1#State', devs, true), null);
+  // a name no trigger can carry: no key would fire, nothing to offer
+  assert.strictEqual(keyMismatch('ZbReceived#0x7777#Power', { '0x7777': { addr: '0x7777', name: 'A#B', attrs: {} } }, true), null);
 });
 ok('Zigbee triggers: device information is not an event', () => {
   const r = zbTriggers({ '0x1': { addr: '0x1', name: '0x1', attrs: { IEEEAddr: 'x', ModelId: 'y', Manufacturer: 'z', Endpoints: [1], Reachable: true, Power: 1 } } }, false);
@@ -292,13 +336,13 @@ const GZ = {
   '0x7788': { addr: '0x7788', name: 'Prise cuisine bas', attrs: { Power: 1 } },          // a name with a space
   '0x9999': { addr: '0x9999', name: '', attrs: {} }                                       // nothing reported yet
 };
-ok('guided: devices that can start a rule, name or address as SetOption83 says, spaces left out', () => {
+ok('guided: devices that can start a rule, name or address as SetOption83 says', () => {
   const byAddr = guidedDevices(GZ, false);
   assert.deepStrictEqual(byAddr.list.map(d => d.key), ['0x9999', '0x1A2B', '0x5E6F', '0x3C4D', '0x7788']);   // by the name shown: the unnamed first
   assert.strictEqual(byAddr.skipped, 0);
   const byName = guidedDevices(GZ, true);
-  assert.strictEqual(byName.skipped, 4);                                                  // every name here has a space but 0x9999's (none)
-  assert.deepStrictEqual(byName.list.map(d => d.key), ['0x9999']);
+  assert.strictEqual(byName.skipped, 0);                                                  // names with a space are fine
+  assert.deepStrictEqual(byName.list.map(d => d.key), ['0x9999', 'Bouton salon', 'Capteur bureau', 'Lampe salon', 'Prise cuisine bas']);
   assert.deepStrictEqual(byAddr.list.find(d => d.addr === '0x9999').attrs, ['Power']);    // like the pickers: Power by default
   assert.deepStrictEqual(byAddr.list.find(d => d.addr === '0x1A2B').attrs, ['Click', 'BatteryPercentage']);
 });
@@ -328,7 +372,9 @@ ok('guided: the block written, with the name or the address', () => {
   assert.strictEqual(serializeBlock(b), 'on ZbReceived#0x1A2B#Click=single do ZbSend {"device":"0x3C4D","send":{"Power":"Toggle"}} endon');
   assert.strictEqual(serializeBlock(guidedBlock({ addr: '0x9999', attr: 'Power', op: '', value: '' }, ['Power1 on'], { '0x9999': { addr: '0x9999', name: 'Prise' } }, true)),
     'on ZbReceived#Prise#Power do Power1 on endon');
-  assert.strictEqual(guidedBlock({ addr: '0x7788', attr: 'Power', op: '', value: '' }, ['Power1 on'], GZ, true), null);   // "Prise cuisine bas": no name in a trigger
+  assert.strictEqual(serializeBlock(guidedBlock({ addr: '0x7788', attr: 'Power', op: '', value: '' }, ['Power1 on'], GZ, true)),
+    'on ZbReceived#Prise cuisine bas#Power do Power1 on endon');                          // a name with a space
+  assert.strictEqual(guidedBlock({ addr: '0x1', attr: 'Power', op: '', value: '' }, ['Power1 on'], { '0x1': { addr: '0x1', name: 'A=B' } }, true), null);   // no trigger can carry it
   assert.strictEqual(parseBlock(serializeBlock(b)).kind, 'sentence');                    // the editor reads it back
 });
 
@@ -379,7 +425,12 @@ ok('rename: Zigbee triggers (SetOption83 on) and ZbSend, whole names only', () =
   // a device named for the first time with SetOption83 on: its address triggers take the name
   assert.strictEqual(renameRefs('on ZbReceived#0x1A2B#Power=1 do Power1 on endon', 'zigbee', { trigFrom: '0x1A2B', trigTo: 'Lampe', from: '', to: 'Lampe' }).text, 'on ZbReceived#Lampe#Power=1 do Power1 on endon');
   // no trigger can carry the new name: triggers left alone
-  assert.strictEqual(renameRefs('on ZbReceived#Lampe#Power do Power1 on endon', 'zigbee', { trigFrom: 'Lampe', trigTo: null, from: 'Lampe', to: 'Lampe salon' }).n, 0);
+  assert.strictEqual(renameRefs('on ZbReceived#Lampe#Power do Power1 on endon', 'zigbee', { trigFrom: 'Lampe', trigTo: null, from: 'Lampe', to: 'Lampe#2' }).n, 0);
+  // names with a space: "Lampe" is not the start of "Lampe salon", and a space can be renamed
+  const sp = renameRefs('on ZbReceived#Lampe salon#Power=1 do Power1 on endon on ZbReceived#Lampe#Power = 1 do Power2 on endon on ZbReceived#Lampe do Power3 on endon', 'zigbee', { trigFrom: 'Lampe', trigTo: 'Plafond haut' });
+  assert.strictEqual(sp.n, 2);
+  assert.strictEqual(sp.text, 'on ZbReceived#Lampe salon#Power=1 do Power1 on endon on ZbReceived#Plafond haut#Power = 1 do Power2 on endon on ZbReceived#Plafond haut do Power3 on endon');
+  assert.strictEqual(renameRefs('on ZbReceived#Lampe salon#Power=1 do Power1 on endon', 'zigbee', { trigFrom: 'Lampe salon', trigTo: 'Salon' }).text, 'on ZbReceived#Salon#Power=1 do Power1 on endon');
 });
 ok('rename: Tuya TuyaSend and connection triggers, regex characters escaped', () => {
   const text = 'on TuyaConnected#Name=Pince (garage) do TuyaSend Pince (garage),1,true endon on TuyaDisconnected#Name=Pince (garage) do Backlog TuyaSend Pince (garage), 1,false; TuyaSend Pince (garage) 2,1,true endon';
@@ -399,6 +450,203 @@ ok('rename: names refused', () => {
   assert.strictEqual(nameError('tuya', '', 'Pince', null, s), 'rn_empty');
   assert.strictEqual(nameError('tuya', 'ventilateur', 'Pince', null, s), 'rn_used');
   assert.strictEqual(nameError('tuya', 'Pince garage', 'Pince', null, s), null);
+});
+
+ok('Tuya sheet: DPs from the codes, the bindings, the sensors and the state, with their source', () => {
+  // the shape of a real entry (Pergola 1, 22 November 2026), id left out
+  const entry = { name: 'Pergola 1', ip: '192.168.1.27', version: '3.4', key: '***', keep: [21, 22, 24],
+    matter: [{ ep: 'Pergola 1', type: 'light3', enabled: false, dp: 20, dp_bri: 22, dp_mode: 21, dp_colour: 24, bri_min: 10, bri_max: 1000 }],
+    codes: { switch_led: 20, work_mode: 21, bright_value_v2: 22, colour_data_v2: 24, countdown_1: 26, do_not_disturb: 34 },
+    sensors: { Puissance: [19, 10, 'W'] } };
+  const node = { connected: true, ip: '192.168.1.27', version: '3.4', dps: { 20: false, 22: 1000, 34: false, 26: 30, 19: 1234 }, seen: { 26: 5000 } };
+  const rows = sheetRows(entry, node);
+  assert.deepStrictEqual(rows.map(r => r.dp), [19, 20, 21, 22, 24, 26, 34]);
+  const r = dp => rows.find(x => x.dp === dp);
+  assert.deepStrictEqual([r(22).code, r(22).src, r(22).uses], ['bright_value_v2', 'gateway', [{ kind: 'matter', ep: 'Pergola 1', role: 'bri', type: 'light3', enabled: false }]]);
+  assert.deepStrictEqual([r(26).src, r(26).at, r(26).uses], ['event', 5000, []]);
+  assert.deepStrictEqual([r(21).has, r(21).src, r(21).uses[0].role], [false, '', 'mode']);
+  assert.strictEqual(r(20).uses[0].role, '');                                                     // the binding's main DP
+  const lab = { on: 'allumé', off: 'éteint' };
+  assert.strictEqual(showValue(r(19), lab), '123.4 W');                                           // a sensor, divided
+  assert.strictEqual(showValue(r(34), lab), 'éteint');
+  assert.strictEqual(showValue(r(22), lab), '1000');
+  assert.strictEqual(showValue(r(21), lab), '');
+  assert.deepStrictEqual(sheetRows(null, null), []);
+  assert.deepStrictEqual(sheetRows({ codes: { x: 'a' }, matter: [{ dp: null }] }, { dps: { foo: 1 } }), []);   // nothing that is not a DP number
+});
+ok('Tuya sheet: identity, never the key; a sub-device and its gateway', () => {
+  const conf = { Passerelle: { name: 'Passerelle', id: 'gw1', key: '***', ip: '10.0.0.2', version: '3.3', children: [{ name: 'Capteur', cid: 'c1' }] } };
+  conf.Capteur = conf.Passerelle.children[0];
+  const id = identity('Passerelle', conf.Passerelle, { ip: '10.0.0.2', version: '3.3' }, conf);
+  assert.deepStrictEqual(id, [['name', 'Passerelle'], ['id', 'gw1'], ['ip', '10.0.0.2'], ['version', '3.3'], ['children', 'Capteur']]);
+  assert.ok(!JSON.stringify(id).includes('***'));
+  assert.deepStrictEqual(identity('Capteur', conf.Capteur, null, conf), [['name', 'Capteur'], ['cid', 'c1'], ['parent', 'Passerelle']]);
+  assert.strictEqual(parentOf('Autre', conf), '');
+  assert.deepStrictEqual(identity('L', { keep: 'all' }, null, {}), [['name', 'L'], ['keep', 'all']]);
+});
+
+ok('Tuya sheet: DPs that the rule sets send to, by number or code', () => {
+  const entry = { id: 'abc', codes: { switch_led: 20, bright_value_v2: 22 } };
+  const rules = { rules: [{ n: 1, on: true, text: 'on Power1#State=1 do TuyaSend Pergola 1,switch_led,true endon' },
+    { n: 2, on: false, text: 'on Time#Minute=60 do Backlog TuyaSend abc,22,500; TuyaSend Autre,20,true endon on TuyaConnected#Name=Pergola 1 do Power1 on endon' }],
+    berry: [{ rule: 'TuyaConnected#Name=pergola 1', id: 'x' }, { rule: 'Mqtt#Connected', id: 'nil' }] };
+  const rows = sheetRows(entry, { dps: {} }, rules, 'Pergola 1');
+  assert.deepStrictEqual(rows.find(r => r.dp === 20).uses, [{ kind: 'rule', n: 1, how: 'cmd' }]);
+  assert.deepStrictEqual(rows.find(r => r.dp === 22).uses, [{ kind: 'rule', n: 2, how: 'cmd' }]);   // by its id
+  assert.deepStrictEqual(ruleRefs('tuya', rules, ['Pergola 1', 'abc']), { sets: [{ n: 1, on: true, refs: 1 }, { n: 2, on: false, refs: 2 }], berry: ['TuyaConnected#Name=pergola 1'] });
+  assert.deepStrictEqual(ruleRefs('tuya', null, ['x']), { sets: [], berry: [] });
+});
+ok('Zigbee sheet: identity, link and attributes from ZbStatus3, the events and the rules', () => {
+  // ZbStatus3 of the SNZB-01P button (Guillaume's gateway), IEEE address made up
+  const st = { Device: '0x922D', Name: 'Interrupteur Entrée', IEEEAddr: '0x00124B0000000001', ModelId: 'SNZB-01P', Manufacturer: 'eWeLink',
+    Endpoints: [1], Config: [], Reachable: false, BatteryPercentage: 100, BatteryLastSeenEpoch: 1795278874, LastSeen: 727, LastSeenEpoch: 1795297826, LinkQuality: 102 };
+  const d = { addr: '0x922D', name: 'Interrupteur Entrée', model: 'SNZB-01P', manufacturer: 'eWeLink', lqi: 102, battery: 100, lastseen: 700, router: false,
+    attrs: { BatteryPercentage: 100, Power: 2 }, seen: { Power: 9000 }, seenAt: 9000 };
+  assert.deepStrictEqual(zbIdentity(d, st), [['name', 'Interrupteur Entrée'], ['addr', '0x922D'], ['ieee', '0x00124B0000000001'], ['endpoints', '1'], ['kind', 'endDevice']]);
+  assert.deepStrictEqual(zbProduct(d, st), [['model', 'SNZB-01P'], ['manuf', 'eWeLink']]);            // the same section as a Tuya product
+  assert.deepStrictEqual(zbProduct({ addr: '0x3' }, null), []);
+  assert.deepStrictEqual(zbIdentity({ addr: '0x1', router: true }, { Endpoints: { 1: {}, 2: {} }, Matter: false }), [['addr', '0x1'], ['endpoints', '1, 2'], ['kind', 'router'], ['matter', 'off']]);
+  assert.deepStrictEqual(zbLink(d, st, 19000), { lqi: 102, seen: 10, reachable: false, battery: 100, batterySeen: 1795278874 });
+  assert.strictEqual(zbLink({ addr: '0x2', lastseen: 5 }, null, 0).seen, 5);
+  const rules = { rules: [{ n: 1, on: true, text: 'on ZbReceived#0x922D#Power=1 do TuyaSend Récepteur radio,2,toggle endon' },
+    { n: 3, on: true, text: 'on ZbReceived#interrupteur entrée#Hold do ZbSend {"device":"Interrupteur Entrée","send":{"Power":"Off"}} endon on ZbState#ShortAddr=0x922D do Power1 on endon' }], berry: [] };
+  const rows = zbRows(d, st, rules, true);
+  assert.deepStrictEqual(rows.map(r => r.key), ['Hold', 'Power']);            // identity and link kept apart; Hold only from a rule
+  const pw = rows.find(r => r.key === 'Power');
+  assert.deepStrictEqual([pw.value, pw.src, pw.at, pw.uses], [2, 'event', 9000, [{ kind: 'rule', n: 1, how: 'trigger' }, { kind: 'rule', n: 3, how: 'cmd' }]]);
+  assert.deepStrictEqual([rows[0].has, rows[0].uses], [false, [{ kind: 'rule', n: 3, how: 'trigger' }]]);
+  assert.deepStrictEqual(ruleRefs('zigbee', rules, ['0x922D', 'Interrupteur Entrée']).sets, [{ n: 1, on: true, refs: 1 }, { n: 3, on: true, refs: 3 }]);
+  // a sensor: its readings from ZbStatus3, source gateway
+  const t = zbRows({ addr: '0x5', attrs: {} }, { Device: '0x5', Temperature: 21.4, LinkQuality: 9 }, null, false);
+  assert.deepStrictEqual(t.map(r => [r.key, r.value, r.src]), [['Temperature', 21.4, 'gateway']]);
+});
+
+ok('Tuya catalogue: matched on the DPs, the product id narrowing (real cases of 22 November 2026)', () => {
+  // the entries the gateway's devices met in tuya-local (DP numbers as in the files; ids made up)
+  const index = { files: [
+    ['moes_quad_switch', 'Quad switch', [1, 2, 3, 4, 9, 10, 11, 12, 38, 42, 43, 44, 47, 48], ['quadid']],
+    ['relay_switch_remote', 'Relay switch', [1, 9, 38, 42, 43, 44, 47, 49, 50], ['keyGEN']],
+    ['aubess_1gang_switch', 'Energy monitor switch', [1, 9, 20, 21, 22, 23, 24, 29, 38, 42, 43, 44, 47], ['keyGEN']],
+    ['calex_s45cleare27_light', 'CCT lightbulb', [20, 21, 22, 23, 25, 26, 28, 30, 31, 32, 33, 34], ['keyBULB']],
+    ['rgbcw_lightbulb', 'RGBCW lightbulb', [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 41], ['keyBULB']],
+    ['pc321ty_energy_meter', 'Power clamp meter', [1, 101, 102], ['keyCLAMP']]] };
+  // the 4-channel radio relay: its generic product id names a 1-gang plug and a 1-channel relay, its DPs a quad switch
+  const relay = [1, 2, 3, 4, 9, 10, 11, 12, 24, 38, 42, 43, 44, 47, 48, 49, 50];
+  const r = matchProducts(index, relay, 'keyGEN');
+  assert.strictEqual(r[0].stem, 'moes_quad_switch');
+  assert.ok(r[0].score > r[1].score && r[1].key && !r[0].key);
+  assert.strictEqual(confidence(r[0]), 'ts_probable');
+  // the CCT bulb: its product id names two entries, the DPs choose
+  const bulb = matchProducts(index, [20, 21, 22, 23, 25, 26, 28, 30, 31, 32, 33, 41], 'keyBULB');
+  assert.deepStrictEqual(bulb.slice(0, 2).map(m => m.stem), ['calex_s45cleare27_light', 'rgbcw_lightbulb']);
+  // no DP known (a device not imported): the product id alone
+  assert.deepStrictEqual(matchProducts(index, [], 'keyCLAMP').map(m => [m.stem, m.common]), [['pc321ty_energy_meter', 0]]);
+  assert.strictEqual(confidence(matchProducts(index, [], 'keyCLAMP')[0]), 'ts_possible');
+  assert.strictEqual(confidence({ score: 0.3, common: 2, key: false }), 'ts_uncertain');
+  assert.deepStrictEqual(matchProducts(index, [], null), []);
+  assert.deepStrictEqual(matchProducts(null, [1], 'x'), []);
+  assert.strictEqual(matchProducts(index, relay, null, 1).length, 1);
+});
+ok('Tuya catalogue: one line per DP', () => {
+  assert.strictEqual(catalogueText({ type: 'integer', names: ['light · brightness'], min: 10, max: 1000 }), 'light · brightness · integer 10-1000');
+  assert.strictEqual(catalogueText({ type: 'integer', names: ['power'], unit: 'W', scale: 10 }), 'power · integer W ÷10');
+  assert.strictEqual(catalogueText({ type: 'string', names: ['mode'], values: ['white', 'colour', 'scene'] }), 'mode · string: white, colour, scene');
+  assert.strictEqual(catalogueText({ type: 'string', values: [1, 2, 3, 4, 5, 6, 7, 8, 9] }), 'string: 1, 2, 3, 4, 5, 6, 7, 8…');
+  assert.strictEqual(catalogueText(undefined), '');
+});
+
+ok('pickers: every writable Tuya DP, from the codes, the catalogue and the state', () => {
+  // the 4-channel radio relay (DPs as on the gateway), its catalogue entry abridged
+  const entry = { name: 'Récepteur radio', matter: [{ ep: 'Parking', type: 'relay', enabled: false, dp: 1 }],
+    codes: { switch_1: 1, switch_2: 2, countdown_1: 9, relay_status: 38, switch_type: 47, test_bit: 24 } };
+  const node = { connected: true, dps: { 1: false, 2: true, 24: 5 } };
+  const product = { dps: { 1: { type: 'boolean', names: ['switch'] }, 2: { type: 'boolean', names: ['switch'] },
+    9: { type: 'integer', names: ['countdown'], min: 0, max: 86399 }, 38: { type: 'string', names: ['power on state'], values: ['off', 'on', 'memory'] },
+    47: { type: 'string', names: ['switch_type'], ro: true } } };
+  const d = tuyaDps(node, entry, product, new Set(['1']));
+  assert.deepStrictEqual(d.map(x => [x.dp, x.label, x.type]), [['2', 'switch_2 (switch)', 'boolean'], ['9', 'countdown_1 (countdown)', 'integer'],
+    ['24', 'test_bit', 'integer'], ['38', 'relay_status (power on state)', 'string']]);          // 47 read-only, 1 already a control; 24 typed by its value
+  const tuya = { state: 'running', nodes: { 'Récepteur radio': node }, conf: { 'Récepteur radio': entry } };
+  const lab = { On: 'allumer', Off: 'éteindre', Toggle: 'basculer' };
+  const items = tuyaActions(tuya, lab, { 'Récepteur radio': product })[0].items;
+  const v = items.map(i => i.label + ' = ' + i.value);
+  assert.ok(v.includes('Parking · basculer = TuyaSend Récepteur radio,1,toggle'));            // the Matter control first
+  assert.ok(v.includes('switch_2 (switch) · allumer = TuyaSend Récepteur radio,2,true'));
+  assert.ok(v.includes('countdown_1 (countdown) … (0-86399) = TuyaSend Récepteur radio,9,'));
+  assert.ok(v.includes('relay_status (power on state) = memory = TuyaSend Récepteur radio,38,memory'));
+  assert.ok(!v.some(x => x.includes(',47,')));
+  // without the catalogue: the codes alone, typed by the values the gateway keeps
+  const bare = tuyaActions(tuya, lab)[0].items.map(i => i.value);
+  assert.ok(bare.includes('TuyaSend Récepteur radio,2,toggle') && bare.includes('TuyaSend Récepteur radio,24,') && !bare.some(x => x.includes(',38,')));
+  // read back in plain language
+  assert.strictEqual(describeCommand('TuyaSend Récepteur radio,38,memory', {}, lab, tuya), 'Récepteur radio · relay_status = memory');
+  assert.strictEqual(describeCommand('TuyaSend Récepteur radio,77,5', {}, lab, tuya), 'Récepteur radio · DP 77 = 5');
+});
+ok('pickers: Zigbee Dimmer and CT, with a value', () => {
+  const lamps = { '0x3C4D': { addr: '0x3C4D', name: 'Lampe salon', attrs: { Power: 1, Dimmer: 180, CT: 300 } } };
+  const items = zbActions(lamps, { On: 'allumer', Off: 'éteindre', Toggle: 'basculer' })[0].items;
+  assert.deepStrictEqual(items.slice(3), [
+    { label: 'Dimmer … (0-254)', value: 'ZbSend {"device":"0x3C4D","send":{"Dimmer":127}}', tpl: 'ZbSend {"device":"0x3C4D","send":{"Dimmer":{v}}}' },
+    { label: 'CT … (153-500)', value: 'ZbSend {"device":"0x3C4D","send":{"CT":300}}', tpl: 'ZbSend {"device":"0x3C4D","send":{"CT":{v}}}' }]);
+  assert.strictEqual(describeCommand('ZbSend {"device":"0x3C4D","send":{"Dimmer":200}}', lamps, {}), 'Lampe salon · Dimmer = 200');
+  assert.strictEqual(zbActions({ '0x1': { addr: '0x1', attrs: { Temperature: 20 } } }, {}).length, 0);
+  assert.strictEqual(ZB_SET.length, 2);
+});
+
+ok('cards: Zigbee Dimmer and CT sliders, Tuya switches named by their code without a binding', () => {
+  const lab = { Dimmer: 'Intensité', CT: 'Température de couleur' };
+  assert.deepStrictEqual(zbControls({ addr: '0x1', attrs: { Power: 1, Dimmer: 180, CT: 300 } }, lab), [
+    { kind: 'range', label: 'Intensité', dp: 'Dimmer', min: 0, max: 254, percent: true },
+    { kind: 'range', label: 'Température de couleur', dp: 'CT', min: 153, max: 500, percent: false }]);
+  assert.deepStrictEqual(zbControls({ addr: '0x2', attrs: { Power: 1 } }, lab), []);
+  const c = controlsFor({ dps: { 1: true, 2: false, 9: 0 } }, { codes: { switch_1: 1, countdown_1: 9 } });
+  assert.deepStrictEqual(c.map(x => [x.kind, x.label, x.dp]), [['switch', 'switch_1', '1'], ['switch', 'DP 2', '2']]);
+});
+
+ok('automations: the generated Berry (the engine itself is tested on Berry, tests/tf_auto_test.be)', () => {
+  const { SAMPLE } = require('./auto_sample.js');
+  const b = generate(SAMPLE);
+  assert.ok(b.startsWith('# TasmoFlow automations') && b.includes('\nreturn def (a)\n') && b.trimEnd().endsWith('end'));
+  assert.ok(b.includes('a.zb(["0x922D", "Interrupteur Entrée"], "Power", def (v) if a.cmp(v, "=", "2") r1() end end)'));
+  assert.ok(b.includes('a.later("tfa_a1_1", 300000, def ()') && b.includes('end, true)'));
+  assert.ok(b.includes('a.cmd("ZbSend {\\"device\\":\\"0x3C4D\\",\\"send\\":{\\"Power\\":\\"On\\"}}")'));
+  assert.ok(!b.includes('Power1 off'));                                              // a3 is disabled
+  assert.ok(b.includes(' || '));                                                     // a4: any of two
+  assert.strictEqual(q('a"b\\c\nd'), '"a\\"b\\\\c\\nd"');
+  assert.deepStrictEqual(autoErrors({ when: [], then: [] }), ['au_noTrigger', 'au_noAction']);
+  assert.deepStrictEqual(autoErrors({ when: [{ src: 'rule', pat: 'X', op: '~' }], then: [{ cmd: 'Power1 on' }, { wait: -1 }] }), ['au_badOp', 'au_badWait']);
+  assert.strictEqual(generate([{ id: 'x', when: [], then: [{ cmd: 'a' }] }]).includes('var r1'), false);   // an automation with an error is left out
+  assert.strictEqual(newId([{ id: 'a1' }, { id: 'a3' }]), 'a2');
+  // a name cannot break out of its comment
+  assert.ok(!generate([{ id: 'n', name: 'x\na.cmd("Restart 1")', when: [{ src: 'rule', pat: 'P' }], then: [{ cmd: 'C' }] }]).includes('\na.cmd("Restart 1")'));
+});
+
+ok('automations screen: keys, pickers, plain language', () => {
+  const dv = { '0x922D': { addr: '0x922D', name: 'Interrupteur Entrée', attrs: { BatteryPercentage: 100 } } };
+  const z = fromKey('zb|0x922D|Power', '=', 2, dv);
+  assert.deepStrictEqual(z, { src: 'zigbee', addr: '0x922D', name: 'Interrupteur Entrée', attr: 'Power', op: '=', value: '2' });
+  assert.strictEqual(keyOf(z), 'zb|0x922D|Power');
+  assert.deepStrictEqual(fromKey('tuya|Pergola 1|20', '', 'x'), { src: 'tuya', dev: 'Pergola 1', dp: '20', op: '', value: '' });
+  assert.deepStrictEqual(fromKey('tconn|Pince|0'), { src: 'tuyaconn', dev: 'Pince', on: false });
+  const r = fromKey('rule|Power1#State', '=', '1');
+  assert.deepStrictEqual([r.pat, keyOf(r), cmpOf(r)], ['Power1#State=1', 'rule|Power1#State', { subject: 'Power1#State', op: '=', value: '1' }]);
+  assert.deepStrictEqual(splitRule('Tele-ENERGY#Power>=100'), { subject: 'Tele-ENERGY#Power', op: '>=', value: '100' });
+  assert.deepStrictEqual(splitRule('System#Boot'), { subject: 'System#Boot', op: '', value: '' });
+  assert.strictEqual(keyOf({ src: 'rule', pat: '' }), '');
+  const s = { devices: dv, events: [], rules: null, products: { 'Pergola 1': { dps: { 20: { names: ['light'] }, 99: { names: ['timer'] } } } },
+    tuya: { state: 'running', nodes: { 'Pergola 1': { dps: { 20: false } } }, conf: { 'Pergola 1': { codes: { switch_led: 20 } } } } };
+  const lab = { gateway: 'Passerelle', connected: 'connecté', disconnected: 'déconnecté' };
+  const g = autoGroups(s, lab, ['System#Boot'], true);
+  assert.deepStrictEqual(g.map(x => x.group), ['Passerelle', 'Zigbee · Interrupteur Entrée', 'Tuya · Pergola 1']);
+  assert.deepStrictEqual(g[1].items.map(i => i.value), ['zb|0x922D|Power', 'zb|0x922D|BatteryPercentage']);    // a button: Power first
+  assert.deepStrictEqual(g[2].items.map(i => i.label), ['switch_led (light)', 'DP 99 (timer)', 'connecté', 'déconnecté']);
+  assert.deepStrictEqual(autoGroups(s, lab, ['System#Boot'], false).map(x => x.group), ['Zigbee · Interrupteur Entrée', 'Tuya · Pergola 1']);
+  assert.strictEqual(describe(z, s, lab), 'Interrupteur Entrée · Power = 2');
+  assert.strictEqual(describe({ src: 'tuya', dev: 'Pergola 1', dp: '20', op: '=', value: 'true' }, s, lab), 'Pergola 1 · switch_led = true');
+  assert.strictEqual(describe({ src: 'tuyaconn', dev: 'Pince', on: true }, s, lab), 'Pince · connecté');
+  assert.deepStrictEqual([duration(300), duration(90), duration(3725), duration(0)], ['5 min', '1 min 30 s', '1 h 2 min 5 s', '0 s']);
+  assert.deepStrictEqual(autoErrors(blankAuto('a1')), ['au_noTrigger', 'au_noAction']);
+  assert.deepStrictEqual(autoErrors({ when: [z], cond: { mode: 'all', items: [{ src: 'rule', pat: '' }, { src: 'tuya', dev: 'P', dp: '1' }] }, then: [{ cmd: 'x' }] }), ['au_noState', 'au_stateOp']);
 });
 
 console.log(`ok     rule model (${n} checks)`);

@@ -123,6 +123,13 @@ changé. Une copie locale n'est acceptée que par la `.tapp` du même lancement 
 passerelle qui en a une continue de l'utiliser : la supprimer (Diagnostic) pour voir l'interface
 d'un nouveau lancement.
 
+Une version de test charge aussi **Eruda** (`app/src/devtools.js`, depuis le 23 novembre 2026, à la
+demande de Guillaume) : une console et un inspecteur dans la page (https://github.com/liriliri/eruda,
+MIT), pour lire les erreurs, journaux et requêtes sur un téléphone. Un bouton flottant l'ouvre.
+Version 3.4.3 depuis jsDelivr, avec son empreinte SRI ; seulement quand `__BUILD__` est défini
+(`TF_BUILD`, le job `preview`) : esbuild retire le code d'une build de release. Hors ligne, elle
+n'est simplement pas chargée.
+
 ### Mise à jour de la .tapp
 
 Décision du 11 novembre 2026 : une mise à jour simple depuis l'interface, avec le **navigateur
@@ -134,7 +141,12 @@ veut 45) ; la connexion HTTPS du navigateur est vérifiée et ne coûte rien à 
 1. **Publication.** Chaque tag publie sur GitHub Pages `latest.json` (`version`, `size`, `sha256`,
    `tapp`) et `vX.Y.Z/TasmoFlow.tapp` (`pack_tapp.py`) ; un build de test publie `dev/latest.json` à
    côté de `dev/TasmoFlow.tapp`. Une pièce jointe de release GitHub n'est pas lisible par le
-   navigateur (pas de CORS, redirection), Pages l'est.
+   navigateur (pas de CORS, redirection), Pages l'est. La page demande le manifeste, la `.tapp` et le
+   `app.js.gz` de la copie locale avec un horodatage dans l'URL (`update.js`, `fresh()`, depuis le
+   22 novembre 2026) : `cache: 'no-store'` n'évite que le cache du navigateur, et le CDN de GitHub
+   Pages garde sa copie jusqu'à 10 minutes (`max-age=600`). Un `dev/latest.json` périmé avec une
+   nouvelle `.tapp` faisait échouer une mise à jour de test avec « Le fichier téléchargé n'a pas la
+   taille annoncée ».
 2. **Détection** (`app/src/update.js`, `initUpdate()`, depuis le 18 novembre 2026 ; le chargeur
    le faisait avant) : l'interface lit le manifeste de son canal (`cfg.upd`, sans cache) une fois
    démarrée. *Version publiée* : mise à jour si la version du manifeste est numériquement plus
@@ -521,6 +533,65 @@ gardé que les DP 20 et 34 du `light3`), donc un curseur dont la valeur est inco
 jusqu'à ce que l'appareil signale un changement ; `"keep": [21, 22, 24]` dans `tuya.json` les
 conserve.
 
+### Fiche de détails (22 novembre 2026)
+
+Un bouton **Détails** sur chaque carte Zigbee et Tuya ouvre une fiche en lecture seule, avec la même
+présentation pour les deux familles (`sheet.js`, logique dans `sheet_model.js` ; interface seule, pas
+de `.tapp` à réinstaller) : identité, liaison, une ligne par valeur avec ce qui l'utilise et d'où vient
+la valeur, puis les jeux de règles qui citent l'appareil. Faisabilité et mesures Tuya :
+[investigations/tuya-device-details-2026-11.md](investigations/tuya-device-details-2026-11.md) (en anglais).
+
+- **Lu à l'ouverture** : `ZbStatus3 <adresse>` pour Zigbee (Tasmota y répond dans la réponse de la
+  commande : `CmndZbStatus` dans `xdrv_23_zigbee_A_impl.ino`, mode 3 de `Z_Device::jsonDumpSingleDevice`
+  dans `xdrv_23_zigbee_2a_devices_impl.ino` : adresse IEEE, modèle, fabricant, endpoints, dernières
+  données connues, batterie, `LastSeen`, `LinkQuality` ; `ZbInfo` publie au lieu de répondre) ;
+  `TuyaConfig <appareil>` pour Tuya (une entrée, aucun coût mémoire durable mesuré). Le reste est déjà
+  dans l'état de l'interface.
+- **Identité** : Zigbee : nom, adresse courte et IEEE, modèle, fabricant, endpoints, routeur ou
+  terminal, émulation Matter ou Hue si désactivée. Tuya : nom, identifiant, identifiant de
+  sous-appareil et sa passerelle Tuya (ou les sous-appareils d'une passerelle), IP, protocole, `keep` ;
+  jamais la clé locale (masquée en `***` par le firmware, le champ n'est pas affiché). **Liaison** :
+  Zigbee LQI, dernier message, injoignable, batterie (et quand elle a été lue) ; Tuya connecté ou non.
+- **Lignes** : un attribut Zigbee (identité et liaison à part) ou un DP Tuya (d'après les `codes` de
+  l'import, tous les DP de l'appareil). Valeur (un capteur Tuya divisé, avec son unité), **utilisé par**
+  (les déclencheurs et commandes des jeux de règles pour les deux, plus les liens Matter et les
+  capteurs pour Tuya), **source** : *passerelle* (`ZbStatus3`, `TuyaStatus`) ou *événement* avec l'heure
+  où il a été vu (`state.js` la note par attribut ou DP, `seen`). Tasmota ne garde que le dernier état
+  d'un appareil et le pilote Tuya que les DP qu'il utilise : certaines lignes n'ont pas de valeur tant
+  que l'appareil ne l'envoie pas pendant que l'interface est ouverte (l'appui d'un bouton, un DP
+  qu'aucun lien n'utilise) ; une ligne peut venir d'une règle seule.
+- **Règles qui citent l'appareil** : Zigbee `ZbReceived#<nom ou adresse>`, `ZbState#ShortAddr=<adresse>`,
+  `ZbSend {"device":...}` ; Tuya `TuyaSend <nom ou identifiant>`, `TuyaConnected` / `TuyaDisconnected` ;
+  les règles Berry dont le déclencheur le cite.
+- **Produit** (même place dans les deux fiches) : modèle et fabricant Zigbee ; pour Tuya,
+  l'identifiant produit et les entrées les plus proches d'un catalogue (22 novembre 2026).
+  **Identifier** lance `TuyaScan 10` ; `tasmoflow.be` relaie son résultat, publié une fois à la fin et
+  passé par les règles (`TuyaLocal.report()`, puis `tasmota.publish_result()` :
+  `xdrv_52_3_berry_tasmota.ino`, `l_publish_result`), sous forme d'un événement `tuyascan` avec
+  l'identifiant et l'identifiant produit de chaque appareil seulement ; l'interface les garde dans le
+  navigateur (`tf-product-keys`, par identifiant d'appareil). Le catalogue est construit depuis
+  **tuya-local** (MIT, sa notice publiée avec lui) au commit fixé dans `app/src/catalogue.js`
+  (`TUYA_LOCAL_REF`) par `tools/build_catalogue.py` (`tools/catalogue.sh` dans le workflow, builds de
+  release et de test), et publié sur GitHub Pages sous `catalogue/v<format>/<commit>/` (format 2 depuis le 23 novembre 2026 : `ro`, un DP en lecture seule) : `index.json` (les
+  numéros de DP et identifiants produit de chaque entrée, 205 Ko, 64 Ko gzip, chargé une fois) et
+  `d/<entrée>.json` (les DP d'un produit : noms, type, plage, unité, échelle, valeurs).
+  `matchProducts()` note chaque entrée sur les numéros de DP (Jaccard) plus 0,15 si elle cite
+  l'identifiant produit de l'appareil : des produits sans rapport partagent les identifiants
+  génériques (mesuré sur la passerelle : l'identifiant du relais 4 voies désigne trois entrées
+  fausses, ses DP la bonne). Les meilleures entrées sont affichées avec leur degré de certitude, un
+  lien vers le fichier tuya-local, et une colonne **Catalogue** par DP. Hors ligne ou depuis la copie
+  locale sans GitHub : « hors de portée ». L'équivalent Zigbee (un catalogue de produits Zigbee)
+  n'est pas utile pour l'instant : Tasmota nomme lui-même les attributs.
+
+### Contrôles des cartes, Zigbee comme Tuya (23 novembre 2026)
+
+Une carte Zigbee offre les mêmes curseurs qu'une lumière Tuya (`Control` de `tuya.js`, partagé) :
+**Intensité** en pourcentage (0-254) et **Température de couleur** (`CT`, 153-500 mireds) pour un
+appareil qui les a signalés (`zbControls()`) ; un changement envoie
+`ZbSend {"device":"0x1234","send":{"Dimmer":127}}` et le rapport de la lampe déplace le curseur. Un
+appareil Tuya sans lien Matter nomme ses interrupteurs par le code de l'import (`switch_1`) au lieu de
+`DP 1`.
+
 ### Pilotes à l'ouverture
 
 Une fois l'état et celui de Tuya lus, `detect()` (`app/src/state.js`) remplit `S.drivers` : `zigbee`
@@ -638,16 +709,34 @@ Plan (v0.2 étape 1, **écrite**, à vérifier sur la passerelle : l'écran **R�
   réécriture. **Sélecteurs
   d'appareils** (`rules_devices.js`) : à côté de chaque champ de déclencheur et de commande, une liste
   propose les valeurs courantes, puis les appareils de la passerelle. *Déclencheurs Zigbee* :
-  `ZbReceived#<clé>#<attribut>` pour chaque attribut qu'un appareil a signalé ; d'après le code de
+  `ZbReceived#<clé>#<attribut>` pour chaque attribut du dernier état d'un appareil (`ZbInfo`), puis chacun de
+  ceux vus dans le flux d'événements ou dans les déclencheurs `ZbReceived` des jeux de règles (`seenAttrs()` ;
+  le mode guidé propose la même liste) ; un appareil qui n'a que sa batterie (un bouton : `ZbInfo` ne garde
+  pas de `Power` pour un SNZB-01P) ou rien du tout reçoit `Power` en premier ; d'après le code de
   Tasmota (`tasmota/tasmota_xdrv_driver/xdrv_23_zigbee_2a_devices_impl.ino`,
   `Z_Device::jsonPublishAttrList`, commit du firmware `a281cece`), `<clé>` est le nom convivial
   seulement si `SetOption83` est actif et que l'appareil en a un, sinon l'adresse courte
-  `0x%04X` ; l'éditeur lit donc `SetOption83` et écrit la bonne clé ; un nom avec un espace ne peut
-  pas servir de déclencheur, il est écarté avec une indication. *Actions Zigbee* :
+  `0x%04X` ; l'éditeur lit donc `SetOption83` et écrit la bonne clé. Un nom avec un espace convient (depuis le
+  21 novembre 2026 : Tasmota prend comme déclencheur tout le texte entre `ON ` et ` DO `,
+  `xdrv_10_rules.ino` `RuleSetProcess`, et cherche chaque partie entre `#` comme une clé JSON sans
+  tenir compte de la casse, `RulesRuleMatch` et `JsonParserObject::operator[]`) ; écartés avec une
+  indication : `#=<>!|"'`, les espaces doublés ou en bout, et les mots `do`, `endon`, `break`, `and`,
+  `or`. Un déclencheur `ZbReceived` dont la clé n'est pas celle que Tasmota écrit (l'adresse avec
+  `SetOption83` activé et un appareil nommé, le nom quand il est désactivé) ne se déclenche jamais : la
+  tuile et le formulaire le signalent, et le formulaire propose de le corriger (`keyMismatch()`). *Actions Zigbee* :
   `ZbSend {"device":"0x1234","send":{"Power":"On"}}` (allumer, éteindre, basculer ; par adresse, qui
-  ne change jamais) pour les appareils qui ont un attribut `Power`. *Actions Tuya* :
+  ne change jamais) pour les appareils qui ont un attribut `Power`, et depuis le 23 novembre 2026
+  `Dimmer` (0-254) et `CT` (153-500 mireds) pour ceux qui les ont, avec une valeur par défaut à
+  changer (élément `tpl` : la forme libre ouvre le texte, le mode guidé demande la valeur). *Actions Tuya* :
   `TuyaSend <nom>,<dp>,true|false|toggle` par interrupteur, `TuyaSend <nom>,<dp>,` à compléter pour
-  un curseur (un nom avec virgule passe par son identifiant, ou est écarté sans lui). Pas de *déclencheurs Tuya* : la règle `Tuya#Dps#<dp>` ne
+  un curseur (un nom avec virgule passe par son identifiant, ou est écarté sans lui) ; depuis le
+  23 novembre 2026 aussi **tous les autres DP modifiables** (`tuyaDps()`) : ceux des `codes` de
+  l'import, de l'entrée de catalogue de l'appareil (`loadProducts()` : la première correspondance de
+  la fiche, probable ou possible ; les DP en lecture seule, un capteur tuya-local, écartés ; format 2
+  du catalogue, `catalogue/v2/<commit>/`) et de son état ; un booléen donne allumer, éteindre,
+  basculer, un entier une valeur avec sa plage, une liste de valeurs un élément chacune, nommés par
+  code et nom du catalogue (`countdown_1 (countdown) … (0-86399)`) ; relu en
+  `Récepteur radio · relay_status = memory`. Pas de *déclencheurs Tuya* : la règle `Tuya#Dps#<dp>` ne
   voit pas le nom de l'appareil (les règles Berry le feront). Les phrases se lisent en langage clair
   quand le motif est connu (`Lampe · Power = 1`, `basculer Lampe`). Les attributs listés sont ceux
   qu'un appareil a signalés depuis l'ouverture de l'interface ou dans son dernier état : un bouton
@@ -697,7 +786,7 @@ Plan (v0.2 étape 1, **écrite**, à vérifier sur la passerelle : l'écran **R�
   logique dans `rules_guided_model.js`, fenêtre partagée avec le formulaire dans `rules_modal.js` ; rien ne
   change sur la passerelle, pas de `.tapp` à réinstaller). La tuile *Règle guidée* ouvre une fenêtre en deux
   étapes. **1. Quand** : la liste des appareils Zigbee qui peuvent déclencher une règle (la même que pour
-  les sélecteurs : un nom avec un espace est écarté), puis *Que se passe-t-il ?* en mots : pour `Power` « il
+  les sélecteurs : un nom qu'aucun déclencheur ne peut porter est écarté), puis *Que se passe-t-il ?* en mots : pour `Power` « il
   s'allume » (`=1`), « il s'éteint » (`=0`), « il change d'état » ; pour tout autre attribut « à chaque
   message » et les valeurs vues pour cet appareil (messages reçus depuis l'ouverture de l'interface, et
   dernier état ; valeurs d'un seul mot). **Apprentissage** : *Apprendre : appuyez sur le bouton* écoute le
@@ -735,6 +824,61 @@ Plan (v0.2 étape 1, **écrite**, à vérifier sur la passerelle : l'écran **R�
 - **Protection anti-plantage.** Après plusieurs plantages rapides, Tasmota démarre sans Berry
   et désactive toutes les règles : TasmoFlow le signale et propose de les réactiver.
 
+## Automatisations (moteur Berry)
+
+Commencées le 23 novembre 2026 (choix de Guillaume), d'après le cahier des charges (F3.2 à F3.8,
+F3.11, « Moteur d'actions ») : ce qu'un jeu de règles Tasmota ne sait pas faire, exécuté sur la
+passerelle, navigateur fermé.
+
+- **Source de vérité** : les automatisations en JSON (`tf_automations.json` sur la passerelle, étape 2).
+  Format et générateur : `app/src/auto_gen.js`. Une automatisation a des déclencheurs (n'importe
+  lequel la lance : un attribut Zigbee, par adresse et par nom pour que `SetOption83` n'importe pas ;
+  **un DP d'un appareil Tuya donné**, qu'une règle Tasmota ne sait pas isoler ; un appareil Tuya qui
+  se connecte ; n'importe quel déclencheur Tasmota), une condition facultative (**tous** ou **l'un**
+  de plusieurs états d'appareils, lus au déclenchement) et des étapes (commandes, et **délais** : les
+  étapes suivantes plus tard, avec *relancer* pour « éteindre 5 minutes après le dernier
+  mouvement »). Les règles simples restent dans l'éditeur de phrases (`Rule1` à `Rule3`).
+- **Générateur dans le navigateur** (il économise la mémoire de la passerelle) : les
+  automatisations actives et sans erreur deviennent `/tf_automations.be` (et non `/tf_auto.be`, renommé
+  le 29 novembre 2026 : l'`import` de Berry cherche d'abord dans le dossier de l'appelant, `be_module.c`
+  `load_package()`, donc avec une `.tapp` à la racine ce fichier aurait été chargé à la place du module
+  d'API `tf_auto`), une fonction qui inscrit chaque
+  déclencheur par `extension/tf_autolib.be` (`on`, `zb`, `tuya`, `tuyaconn`, `cmd`, `later`, `zbget`,
+  `tuyaget`, `cmp`, `stop`). Chaque règle a son propre identifiant : `tasmota.add_rule(motif, f, id)`
+  retire d'abord une règle de même motif et même identifiant (`tasmota_class.be`), donc deux
+  automatisations sur l'événement `Tuya` se remplaceraient. `stop()` retire toutes les règles et tous
+  les délais avant de charger une nouvelle version. Les chaînes sont écrites en littéraux Berry
+  (`q()`), les noms restent en commentaire, sans retour à la ligne.
+- **Valeurs** : `cmp()` compare les booléens et `true`/`false`/`on`/`off` comme 1/0, les nombres comme
+  des nombres, le reste comme du texte (égal ou non). Les états sont lus quand la condition est
+  évaluée : `ZbStatus3 <adresse>` (réponse de la commande) et `TuyaStatus <appareil>` (les DP que
+  garde le pilote Tuya : un DP inconnu rend sa comparaison fausse).
+- **Tests** : `tests/rules_model_test.js` (le texte généré), `tests/tf_auto_test.be` en CI sur Berry
+  standard, en mode strict, avec un faux Tasmota qui suit `tasmota_class.be` : il exécute le Berry
+  généré pour les automatisations de `tests/auto_sample.js` avec `tf_autolib.be` (et sa copie minifiée
+  de la `.tapp`), envoie des événements, avance le temps, et vérifie les commandes envoyées, le délai
+  relancé, les conditions et `stop()`.
+- **Sur la passerelle** (étape 2, 23 novembre 2026) : `start_auto()` de `tasmoflow.be` exécute
+  `/tf_automations.be` au démarrage (navigateur fermé) et après chaque changement, en retirant d'abord les
+  règles et délais précédents ; sans ce fichier rien n'est chargé (pas de RAM au repos). L'exception
+  d'une automatisation est notée au journal, pas levée : `tasmota_class.be` n'exécute ni les règles ni
+  les minuteries sous `try`, et une exception sauterait les autres règles de l'événement
+  (`tf_autolib.safe()`). L'API est `extension/tf_automations.be` (chargée à la première requête, libérée avec
+  le serveur) : `/api/automations` (état et JSON), `/api/automations_put` (morceaux base64 de
+  `<fichier>.new`, comme une mise à jour), `/api/automations_apply` (tailles, Berry compilé par
+  `compile()` avant tout remplacement, puis fichiers actuels gardés en `.bak` et nouveaux démarrés ;
+  s'ils ne démarrent pas, les précédents reviennent et les nouveaux sont abandonnés),
+  `/api/automations_restore`. Pas `/api/auto…` : `tf_http.be` choisit le premier préfixe qui
+  correspond, qui prendrait `/api/autoexec`. Chaque fichier 16 Ko au plus (le Berry est lu en entier).
+- **Écran** (étape 3) : une section **Automatisations** de l'écran Règles (`auto_view.js`, modèle
+  `auto_model.js`, client `auto.js`) : tuiles en langage clair avec un interrupteur, **Modifier**,
+  **Dupliquer**, **Supprimer**, **Version précédente** ; l'éditeur (dialogue) a le nom, les
+  déclencheurs (les événements de la passerelle, chaque attribut Zigbee et chaque DP Tuya de chaque
+  appareil, y compris en lecture seule, et les connexions Tuya), la condition (toutes ou l'une ;
+  états Zigbee et Tuya), les étapes (commandes des sélecteurs de règles, délais en secondes avec
+  *relancer*) et le Berry généré en lecture seule. Chaque changement est enregistré aussitôt (pas
+  d'état non enregistré) ; la ligne d'état dit combien tournent.
+
 ## Renommer des appareils
 
 Le bouton **Renommer** d'une carte (`rename.js`, modèle dans `rename_model.js`) change le nom
@@ -744,7 +888,7 @@ qu'une étiquette, d'où les vérifications :
 
 | Où le nom sert | Zigbee (`ZbName <adr>,<nom>`) | Tuya (`TuyaRename <nom>,<nouveau nom>`) |
 |---|---|---|
-| Déclencheurs de règles | `ZbReceived#<clé>#...` : la clé est le nom seulement avec `SetOption83` activé, sinon l'adresse (rien à changer) ; un nom avec un espace ou `#=<>!\|"` ne peut pas servir de déclencheur (avertissement) | `TuyaConnected#Name=<nom>`, `TuyaDisconnected#Name=<nom>` |
+| Déclencheurs de règles | `ZbReceived#<clé>#...` : la clé est le nom seulement avec `SetOption83` activé, sinon l'adresse (rien à changer) ; un nom avec `#=<>!\|"'`, des espaces doublés ou en bout, ou les mots `do`, `endon`, `break`, `and`, `or` ne peut pas servir de déclencheur (avertissement) ; un déclencheur avec la mauvaise clé est signalé | `TuyaConnected#Name=<nom>`, `TuyaDisconnected#Name=<nom>` |
 | Commandes des règles | `ZbSend {"device":"<nom>"...}` (un nom vidé : l'adresse) | `TuyaSend <nom>,...` (un nom avec une virgule passe par son id : inchangé) |
 | Règles Berry, `autoexec.be` | en lecture seule ici : les règles Berry qui nomment l'appareil sont listées | pareil |
 | Matter | un endpoint Zigbee peut nommer son appareil (`zigbee_device`, adresse courte ou nom, résolu par `zigbee.find()` dans `Matter_z_Zigbee.be`) : un avertissement dit de le changer là | une liaison sans `"ep"` prenait le nom de l'appareil : `TuyaRename` écrit l'ancien nom comme `"ep"`, l'endpoint et Google Home le gardent |
@@ -796,14 +940,14 @@ Résultats des 6 et 9 novembre 2026 (passerelle avec le pilote Tuya). `[x]` vali
 - [x] v0.1 : avec le chargement sans cache, la mémoire revient en partie 5 minutes après la fermeture du dernier onglet : 59 Ko libres / Berry 48 Ko interface ouverte, 69 Ko / 39 Ko après (75 Ko / 35 Ko avant la première ouverture)
 - [x] v0.2 (11 novembre 2026, deux mises à jour de suite, `dev.1688247` puis `dev.e00d0d6` puis `dev.f34f8c7`) : mise à jour (`.tapp` du build de test précédent installée, puis relancer `Build`) : `/tf` affiche l'interface légère avec le bandeau et **Mettre à jour** ; le bouton envoie le fichier, la page attend puis se recharge sur le nouveau build (`dev.<commit>` dans l'en-tête), `TasmoFlow.tapp.bak` existe à côté de `TasmoFlow.tapp`, aucun `.new` ne reste, aucune `.tapp` dans `/` et `/.extensions/` à la fois ; **Plus tard** ouvre l'interface habituelle ; mémoire au repos et interface ouverte inchangées (`tf_update.be` n'est compilé que lorsqu'on s'en sert)
 - [ ] v0.2 : mise à jour, cas d'échec : coupure de courant pendant le transfert (le `.new` n'est pas chargé au démarrage), un `sha256` faux dans `latest.json` (refusé, rien ne change)
-- [ ] v0.2 : section Berry : la liste correspond à `Br print(tasmota._rules)` avec leur propriétaire, et `autoexec.be` s'affiche en texte (`.tapp` réinstallée, `Restart 1` ; la route est nouvelle)
+- [x] v0.2 (21 novembre 2026, vérifié sur la passerelle par Guillaume) : section Berry : la liste correspond à `Br print(tasmota._rules)` avec leur propriétaire, et `autoexec.be` s'affiche en texte (`.tapp` réinstallée, `Restart 1` ; la route est nouvelle)
 - [ ] v0.2 : conflits : deux jeux de règles actifs qui basculent la même lumière sur le même déclencheur affichent le bandeau « Règles qui peuvent se gêner » ; il disparaît quand l'un est éteint
 - [ ] v0.2 : sélecteurs d'appareils : dans une nouvelle règle, la liste des déclencheurs propose vos appareils Zigbee (attributs signalés) et les listes de commandes proposent `ZbSend` (allumer, éteindre, basculer) et vos appareils Tuya ; avec `SetOption83` actif et un appareil nommé, le déclencheur porte le nom (`ZbReceived#Lampe#Power`), sinon l'adresse ; la règle enregistrée fonctionne (appui sur le bouton, la lumière bascule) ; la phrase se lit `Lampe · Power = 1` / `basculer Lampe`
 - [ ] v0.2 : mode guidé : *Règle guidée*, choisir le vrai bouton, *Apprendre : appuyez sur le bouton*, appuyer : l'appareil, `Click` et la valeur envoyée sont remplis et la phrase se lit bien ; choisir une lampe comme action, *Créer la règle*, Enregistrer : appuyer sur le bouton bascule la lampe (sur la passerelle, interface fermée) ; l'apprentissage sans appareil choisi ignore les mesures périodiques d'un capteur et prend le premier appui sur un bouton
 - [ ] v0.2 : appareil connecté (Zigbee) : une règle `on ZbState#ShortAddr=0x<lampe> do ...` (choisie comme *connecté* dans la liste des déclencheurs d'une lampe) : débrancher la lampe, la rebrancher : la règle se déclenche (ligne de log `RUL: ZBSTATE#SHORTADDR=...`) ; un capteur sur batterie ne la déclenche jamais
 - [ ] v0.2 : appareil connecté (Tuya, demande le firmware avec `TuyaConnected` / `TuyaDisconnected`) : `on TuyaConnected#Name=<appareil> do ...` se déclenche quand l'appareil est rallumé, et `TuyaDisconnected#Name=<appareil>` quand il est éteint ; un nom avec une virgule fonctionne
-- [ ] v0.2 : plusieurs déclencheurs et sinon si : trois déclencheurs sur une phrase donnent trois blocs `on ... endon` en vue Texte et une seule tuile à la relecture ; une branche `elseif` s'exécute quand sa condition est vraie (`Var1`)
-- [ ] v0.2 : vue Phrases : un jeu de règles saisi en vue Texte s'affiche en phrases ; modifier la valeur d'un déclencheur, ajouter un `if` / `else` et une deuxième commande, ajouter et supprimer une règle, puis Enregistrer donne le texte attendu (`Rule<n>` dans la console) ; une règle qui n'entre dans aucune phrase reste en texte
+- [x] v0.2 (21 novembre 2026, vérifié sur la passerelle par Guillaume) : plusieurs déclencheurs et sinon si : trois déclencheurs sur une phrase donnent trois blocs `on ... endon` en vue Texte et une seule tuile à la relecture ; une branche `elseif` s'exécute quand sa condition est vraie (`Var1`)
+- [x] v0.2 (21 novembre 2026, vérifié sur la passerelle par Guillaume) : vue Phrases : un jeu de règles saisi en vue Texte s'affiche en phrases ; modifier la valeur d'un déclencheur, ajouter un `if` / `else` et une deuxième commande, ajouter et supprimer une règle, puis Enregistrer donne le texte attendu (`Rule<n>` dans la console) ; une règle qui n'entre dans aucune phrase reste en texte
 - [x] v0.2 (10 novembre 2026) : écran Règles : les trois jeux affichent le texte de `Rule1` à `Rule3` ; enregistrer une règle de plus de 600 caractères (corps POST) se relit à l'identique quand elle est saisie sur plusieurs lignes (stockée sur une ligne, affichée un bloc par ligne ; sinon l'ancien texte est remis et une erreur s'affiche) ; « Copie précédente » puis « Restaurer » remet l'ancien texte
 - [x] v0.2 : l'activation/désactivation, « une seule fois » et « arrêt sur erreur » agissent sur le vrai jeu de règles ; la liste des règles Berry correspond à `Br print(tasmota._rules)`
 - [x] v0.2 : l'interface légère (GitHub bloqué) montre l'onglet Règles avec activation/désactivation et restauration, sans l'éditeur (retiré le 11 novembre 2026 : les règles ne sont plus que dans l'interface complète)
@@ -812,6 +956,12 @@ Résultats des 6 et 9 novembre 2026 (passerelle avec le pilote Tuya). `[x]` vali
 - [x] v0.1 (12 novembre 2026, `.tapp` réinstallée, interface légère modifiée) : un appareil Tuya dont le nom contient une virgule (Wi-Fi ou passerelle, listé par `TuyaConfig` avec son `id`) se commande depuis sa carte dans les deux interfaces (`TuyaSend <id>,<dp>,toggle` dans le journal) et apparaît dans les sélecteurs de règles sous son nom ; un sous-appareil de passerelle dont le nom contient une virgule montre ses mesures sans contrôle (vérifié par Guillaume sur la passerelle, le 12 novembre 2026)
 - [x] v0.1 (12 novembre 2026, version de test) : la carte d'une `light3` de l'interface complète (version de test, pas de `.tapp` à réinstaller pour cela, sauf pour la luminosité 1-100 % de l'interface légère) montre les onglets Blanc / Couleur (pas l'interface légère) ; l'onglet sélectionné suit le mode réglé depuis l'application Tuya ; la roue de teinte et les curseurs de saturation et de luminosité changent la lampe et la carte suit l'état renvoyé ; en Blanc, le curseur de luminosité correspond à celui de l'application Tuya ; une lampe sans `dp_ct` n'affiche pas de température de couleur; la même carte pour une `light2` (`Entrée-Porche`) : cadran en arc ouvert pour la température de couleur et luminosité de 1 % à 100 % ; une valeur qu'on vient de régler reste affichée jusqu'à ce que l'appareil la signale (plus de clignotement nouvelle / ancienne / nouvelle) ; les options sont masquées tant que la lampe est éteinte ou déconnectée et reviennent à l'allumage (vérifié par Guillaume sur la passerelle, le 12 novembre 2026)
 - [ ] v0.1 : vérifier que `TuyaConfig` via l'interface ne fait pas refuser le pilote (seuil de 32 Ko)
+- [ ] v0.2, fiche de détails Zigbee (22 novembre 2026, build de test) : **Détails** sur la carte Interrupteur Entrée : adresse IEEE, `SNZB-01P`, eWeLink, endpoint 1, terminal ; batterie 100 %, LQI, dernier message ; ligne `Power` utilisée par ta règle (`Rule<n> (déclencheur)`), sans valeur tant que le bouton n'est pas appuyé, puis *événement* avec l'heure ; le jeu de règles listé dans les règles qui le citent ; pareil sur une lampe (routeur, `Power` et `Dimmer` *passerelle*)
+- [ ] v0.2, automatisations (23 novembre 2026, build de test, **`.tapp` réinstallée**, `Restart 1`) : Règles → **Automatisations** → nouvelle : *Quand* Interrupteur Entrée · Power = 2, *Alors* un interrupteur du Récepteur radio allumé, un délai de 300 s avec *relancer*, le même éteint ; enregistrée : le journal de démarrage affiche `TFL: automations started (2 rules)` ; interface **fermée**, un appui l'allume, il s'éteint 5 minutes après le **dernier** appui ; `Restart 1` : fonctionne toujours ; un DP Tuya comme déclencheur (une pergola allumée depuis l'app Smart Life) ; une condition (toutes/l'une) non remplie : rien ne se passe ; la désactiver, **Version précédente** ; `Heap` au repos avec et sans automatisations
+- [ ] v0.2, curseurs des cartes Zigbee (23 novembre 2026, build de test) : la carte d'une lampe Zigbee à variateur montre **Intensité** (et **Température de couleur** si elle a `CT`) à son niveau actuel ; le déplacer change la lampe, et le rapport de la lampe garde le curseur à sa place
+- [ ] v0.2, sélecteurs d'après le catalogue (23 novembre 2026, build de test ; Guillaume : les DP du Récepteur radio et la pince absente des listes de commandes, sa carte affichant toujours ses mesures, **vérifiés** ; valeur du `Dimmer` Zigbee **KO**, en cours d'analyse) : dans une nouvelle règle, la liste des commandes du Récepteur radio propose `switch_2 (switch) · allumer`..., `countdown_1 … (0-86399)`, `relay_status = memory` ; la Pince ne propose aucune de ses mesures ; une lampe Zigbee propose `Dimmer … (0-254)` : choisi dans la forme libre, le texte s'ouvre avec 127 à changer ; en mode guidé un champ demande la valeur ; la règle enregistrée fonctionne
+- [x] v0.2, produit Tuya (22 novembre 2026, vérifié sur la passerelle par Guillaume, build de test, **`.tapp` réinstallée**, `Restart 1`) : la fiche du Récepteur radio montre *Quad switch* en premier (probable) avant toute découverte, puis **Identifier** : son identifiant produit apparaît après environ 10 s, le quad switch reste premier ; Entrée-Porche : *CCT lightbulb* (probable, même identifiant produit) ; la colonne **Catalogue** nomme les DP (`light · brightness · integer 10-1000`...) ; le lien ouvre le fichier tuya-local ; `Heap` pendant la découverte
+- [ ] v0.2, fiche de détails Tuya (22 novembre 2026, build de test) : **Détails** sur la carte Pergola 1 : identifiant, IP, protocole 3.4, `keep` 21, 22, 24 ; 11 DP avec leurs codes ; 20, 21, 22, 24 marqués *Matter · Pergola 1* (*hors Matter*) ; 20, 21, 22, 24, 34 *passerelle* ; allumer la lumière depuis l'app Tuya affiche les DP qu'elle envoie en *événement* avec l'heure ; aucune clé nulle part ; lisible sur téléphone (un bloc par DP)
 - [x] v0.2, configuration Tuya appareil par appareil (18 novembre 2026, firmware du même jour flashé, `.tapp` réinstallée) : les cartes Tuya montrent leurs commandes (variateur, couleur, vitesse...), sous-appareils de la passerelle Tuya compris ; le journal de la passerelle montre des commandes `TuyaConfig <nom>` et aucun `TuyaConfig` seul ; avec moins de 30 Ko libres les commandes sont toujours là (pas de note « mémoire insuffisante »)
 - [x] v0.2, robustesse (18 novembre 2026, bugs T2 à T4, `.tapp` réinstallée ; vérifié par Guillaume le même jour : 67 Ko libres au repos, 54 Ko avec l'interface complète ouverte, 13 Ko des 15 Ko du budget) : l'interface s'ouvre comme avant et la mémoire `Status 4`, après `Br tasmota.gc()`, au repos et avec une interface ouverte est inchangée ou plus basse ; la liste des appareils est complète (même nombre que `ZbStatus1`) ; avec une interface ouverte sur un téléphone, couper son Wi-Fi 5 minutes pendant que des appareils envoient des événements : la mémoire ne baisse pas (le flux est fermé dès que 6 Ko attendent), et la page suit de nouveau à son retour ; « Actualiser » ne relance plus `TuyaConfig` (niveau de log 3)
 - [x] v0.2, redémarrage de la passerelle avec une page ouverte (18 novembre 2026, bug T1, `.tapp` réinstallée) : ouvrir `/tf` (interface complète et légère), l'utiliser quelques minutes pour que des événements arrivent, puis `Restart 1` depuis la console Tasmota ; le badge passe à « reconnexion… », puis revient à « en direct » ; juste après, un appui sur un bouton Zigbee et un changement Tuya (bouton, Smart Life) apparaissent sur les cartes (et dans l'onglet Événements de l'interface complète) en moins de 2 s, sans recharger la page

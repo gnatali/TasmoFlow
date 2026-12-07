@@ -6,30 +6,35 @@ import { useState, useRef, useEffect } from 'preact/hooks';
 import { html } from './html.js';
 import { t } from './i18n.js';
 import { S } from './state.js';
-import { zbTriggers, zbActions, tuyaActions, tuyaTriggers, describeSubject, describeCommand, describeTrigger, describeConnection } from './rules_devices.js';
+import { zbTriggers, zbActions, tuyaActions, tuyaTriggers, describeSubject, describeCommand, describeTrigger, describeConnection, keyMismatch, seenAttrs } from './rules_devices.js';
 import { Modal } from './rules_modal.js';
+import { loadProducts } from './catalogue.js';
 import { Guided } from './rules_guided.js';
 import { parseRuleSet, serializeRuleSet, newBlock, edited, triggersOf, OPERATORS } from './rules_model.js';
 
 // suggestions only: every field stays free text
-const TRIGGERS = ['System#Boot', 'Time#Minute', 'Clock#Timer', 'Rules#Timer', 'Button1#State', 'Switch1#State',
+export const TRIGGERS = ['System#Boot', 'Time#Minute', 'Clock#Timer', 'Rules#Timer', 'Button1#State', 'Switch1#State',
   'Power1#State', 'Wifi#Connected', 'Wifi#Disconnected', 'Mqtt#Connected', 'Tele-ENERGY#Power'];
 const ACTIONS = ['Power1 on', 'Power1 off', 'Power1 toggle', 'Power2 toggle', 'Var1 ', 'Mem1 ', 'RuleTimer1 ', 'Delay 10', 'Restart 1'];
 
 const items = l => l.map(x => ({ label: x.trim(), value: x }));
-const verbs = () => ({ On: t('rule_vOn'), Off: t('rule_vOff'), Toggle: t('rule_vToggle') });
+export const verbs = () => ({ On: t('rule_vOn'), Off: t('rule_vOff'), Toggle: t('rule_vToggle') });
+
+// a trigger that never fires because of SetOption83 (see keyMismatch), as a sentence, or null
+const keyWarn = (tr, s) => { const k = keyMismatch(tr.subject, s.devices, s.zbNames);
+  return k ? { k, text: t(k.want === 'name' ? 'rule_keyName' : 'rule_keyAddr').replace('{d}', k.device) } : null; };
 
 // What each list offers: the common ones, then the gateway's own devices
-const conn = () => ({ connected: t('rule_connected'), disconnected: t('rule_disconnected') });
+export const conn = () => ({ connected: t('rule_connected'), disconnected: t('rule_disconnected') });
 function triggerGroups(s) {
-  const z = zbTriggers(s.devices, s.zbNames, conn());
+  const z = zbTriggers(s.devices, s.zbNames, conn(), seenAttrs(s.devices, s.events, s.rules));
   return { skipped: z.skipped, groups: [{ group: t('rule_gwEvents'), items: items(TRIGGERS) },
     ...z.groups.map(g => ({ ...g, group: 'Zigbee · ' + g.group })), ...tuyaTriggers(s.tuya, conn())] };
 }
-function actionGroups(s) {
+export function actionGroups(s) {
   return [{ group: t('rule_commands'), items: items(ACTIONS) },
     ...zbActions(s.devices, verbs()).map(g => ({ ...g, group: 'Zigbee · ' + g.group })),
-    ...tuyaActions(s.tuya, verbs())];
+    ...tuyaActions(s.tuya, verbs(), s.products)];
 }
 
 // inline style from { left: 12, width: 300, ... } in pixels (a string: it is what Preact applies for sure)
@@ -40,7 +45,7 @@ const css = o => Object.keys(o).map(k => k.replace(/[A-Z]/g, c => '-' + c.toLowe
 // into a text field, so any Tasmota trigger or command can still be written. A native <select>
 // cannot do this: it shows the same text open and closed, and a <datalist> only offers what
 // matches the text already typed.
-function Choice({ label, value, groups, friendly, onChange, placeholder, isSel }) {
+export function Choice({ label, value, groups, friendly, onChange, placeholder, isSel }) {
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState(false);
   const [pos, setPos] = useState(null);               // where the list floats, in the window
@@ -78,7 +83,7 @@ function Choice({ label, value, groups, friendly, onChange, placeholder, isSel }
   const pick = i => {
     onChange(i.value, i);
     setOpen(false);
-    setEdit(i.value.endsWith(','));                      // `TuyaSend Name,62,` still needs its value
+    setEdit(i.value.endsWith(',') || !!i.tpl);           // `TuyaSend Name,62,` still needs its value, a `tpl` one has a default to change
   };
   // Escape closes the list, not the dialog around it
   const key = e => { if (open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false); } };
@@ -125,6 +130,7 @@ function Tile({ b, s, onEdit, onDelete }) {
     <span>${items.length ? items.map((x, i) => html`${i && or ? html`<span class="or">${t('rule_or')}</span>` : null}<span class="chip" title=${x}>${x}</span>`) : '…'}</span></div>`;
   return html`<div class="tile">
     <${Line} k=${t('rule_when')} cls="when" items=${when} or=${true}/>
+    ${triggersOf(b).map(tr => keyWarn(tr, s)).filter(Boolean).map(w => html`<p class="q warn" role="status">⚠ ${w.text}</p>`)}
     ${b.cond != null ? html`<${Line} k=${t('rule_if')} cls="if" items=${[b.cond || '…']}/>` : null}
     <${Line} k=${t('rule_then')} cls="then" items=${list(b.then)}/>
     ${(b.elifs || []).map(e => html`<${Line} k=${t('rule_elseif')} cls="if" items=${[e.cond || '…']}/>
@@ -144,6 +150,7 @@ function TriggerRow({ tr, n, change, remove, trig, s }) {
   const sfx = n > 1 ? ' ' + n : '';
   const label = n > 1 ? t('rule_or').replace(/^./, c => c.toUpperCase()) + sfx : t('rule_when');   // "Ou 2"
   const plain = describeConnection(tr, s.devices, conn());            // a device connecting: the list item says it all
+  const warn = keyWarn(tr, s);
   return html`<div class="trig">
     <div class="row tight">
       <${Choice} label=${label} value=${tr.subject} groups=${trig.groups} placeholder=${t('rule_pickEvent')}
@@ -160,6 +167,8 @@ function TriggerRow({ tr, n, change, remove, trig, s }) {
       </select>
       ${tr.op ? html`<input class="grow" value=${tr.value} aria-label=${t('rule_value') + sfx} placeholder="3" onInput=${e => change({ value: e.target.value })}/>` : null}
     </div>`}
+    ${warn ? html`<div class="row tight"><span class="q warn" role="status">⚠ ${warn.text}</span>
+      <button class="b" onClick=${() => change({ subject: warn.k.fixed })}>${t('rule_keyFix')}</button></div>` : null}
   </div>`;
 }
 
@@ -199,6 +208,8 @@ export function SentenceEditor({ text, setText }) {
   const [blocks, setBlocks] = useState(() => parseRuleSet(text));
   const [open, setOpen] = useState(-1);
   const [guided, setGuided] = useState(false);
+  // each Tuya device's catalogue entry: the command lists offer its other writable DPs (once per opening)
+  useEffect(() => { if (!s.products) loadProducts(); }, [s.tuya && s.tuya.state, !s.products]);
   if (!blocks) return html`<p class="q">${t('rule_noSentence')}</p>`;
   const commit = list => { setBlocks(list); setText(serializeRuleSet(list)); };
   const change = (i, patch) => commit(blocks.map((b, k) => k === i ? edited(b, patch) : b));

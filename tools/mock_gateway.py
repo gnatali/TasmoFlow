@@ -70,7 +70,9 @@ TUYA_CONF = {"devices": [
      "matter": [{"ep": "Ventilateur", "type": "fan", "dp": 60, "dp_speed": 62, "speed_min": 1, "speed_max": 6},
                 {"ep": "Lumière ventilateur", "type": "light0", "dp": 20}]},
     {"name": "Lampe bureau", "id": "00000000000000lamp01", "key": "***", "ip": "192.168.1.40", "version": "3.3",
-     "matter": [{"ep": "Lampe bureau", "type": "light2", "enabled": False, "dp": 20, "dp_mode": 21, "dp_bri": 22, "dp_ct": 23}]},
+     "matter": [{"ep": "Lampe bureau", "type": "light2", "enabled": False, "dp": 20, "dp_mode": 21, "dp_bri": 22, "dp_ct": 23}],
+     # what the import writes (TuyaImport.codes): every DP of the device, used or not
+     "codes": {"switch_led": 20, "work_mode": 21, "bright_value_v2": 22, "temp_value_v2": 23, "scene_data_v2": 25, "countdown_1": 26}},
     {"name": "Pince", "id": "00000000000000pinc01", "key": "***", "ip": "192.168.1.80", "version": "3.5",
      "sensors": {"Total puissance": [133, 1, "W"], "Total energie": [131, 100, "kWh"]}},
     {"name": "Entrée-Porche", "id": "00000000000000port01", "key": "***", "ip": "192.168.1.174", "version": "3.3"},
@@ -108,6 +110,69 @@ def push_tuya(name, dps=None, connected=None):
         seq += 1
         payload = {"seq": seq, "type": "tuya", "ts": int(time.time()), "name": name}
         payload.update({"dps": dps} if connected is None else {"connected": connected})
+        events.append((seq, f"id: {seq}\ndata: {json.dumps(payload)}\n\n"))
+        del events[:-50]
+
+
+# automations (tf_auto.be): the two files, their .new and .bak, and the engine's state
+AUTO = {"json": None, "be": None, "bak": None, "new": {"json": b"", "be": b""}, "loaded": False, "error": None}
+
+
+def auto_route(path, q, body):
+    """/api/automations*: as tf_auto.be answers. The Berry is not compiled here: a text that does not start
+    like the generator's is taken as not compiling. Returns (status, json)."""
+    if path == "/api/automations":
+        return 200, {"ok": True, "loaded": AUTO["loaded"], "error": AUTO["error"], "bak": AUTO["bak"] is not None,
+                     "autos": json.loads(AUTO["json"]) if AUTO["json"] else []}
+    if path == "/api/automations_put":
+        if body is None:
+            return 400, {"error": "method"}
+        f = q.get("f")
+        if f not in ("json", "be"):
+            return 400, {"error": "file"}
+        off, size = int(q.get("off", "0")), int(q.get("size", "0"))
+        if off == 0:
+            if size <= 0 or size > 16384:
+                return 400, {"error": "size"}
+            AUTO["new"][f] = b""
+        elif off != len(AUTO["new"][f]):
+            return 400, {"error": "offset"}
+        data = base64.b64decode(body)
+        if not data:
+            return 400, {"error": "empty"}
+        AUTO["new"][f] += data
+        return 200, {"ok": True, "written": len(AUTO["new"][f])}
+    if path == "/api/automations_apply":
+        if int(q.get("json", "0")) != len(AUTO["new"]["json"]) or not AUTO["new"]["json"]:
+            return 400, {"error": "size json"}
+        if int(q.get("be", "0")) != len(AUTO["new"]["be"]) or not AUTO["new"]["be"]:
+            return 400, {"error": "size be"}
+        if not AUTO["new"]["be"].startswith(b"# TasmoFlow automations"):
+            return 400, {"error": "compile syntax_error: not the generator's"}
+        if AUTO["json"] is not None:
+            AUTO["bak"] = (AUTO["json"], AUTO["be"])
+        AUTO["json"], AUTO["be"] = AUTO["new"]["json"], AUTO["new"]["be"]
+        AUTO["new"] = {"json": b"", "be": b""}
+        AUTO["loaded"], AUTO["error"] = True, None
+        return 200, {"ok": True, "loaded": True}
+    if path == "/api/automations_restore":
+        if AUTO["bak"] is None:
+            return 400, {"error": "no copy"}
+        AUTO["json"], AUTO["be"] = AUTO["bak"]
+        AUTO["bak"] = None
+        return 200, {"ok": True}
+    return 400, {"error": "route"}
+
+
+def push_scan():
+    """The end of a TuyaScan, as tasmoflow.be relays it (since 22 November 2026): each Wi-Fi device's
+    id and product id (made up here)."""
+    global seq
+    with events_lock:
+        seq += 1
+        devs = [{"id": d["id"], "product_key": "keyLAMP000000001" if d["name"] == "Lampe bureau" else "keyOTHER00000001"}
+                for d in TUYA_CONF["devices"] if d.get("id")]
+        payload = {"seq": seq, "type": "tuyascan", "ts": int(time.time()), "devices": devs}
         events.append((seq, f"id: {seq}\ndata: {json.dumps(payload)}\n\n"))
         del events[:-50]
 
@@ -152,6 +217,10 @@ def tuya_command(c):
                 if arg.lower() == e["name"].lower() or arg == e.get("id"):
                     return {"TuyaConfig": e}
         return {"TuyaConfig": {"Error": "unknown device"}}
+    if word == "TuyaScan":
+        # like the driver: answered at once, the result published at the end (1 s here instead of 10)
+        threading.Timer(1.0, push_scan).start()
+        return {"TuyaScan": f"discovery started for {int(arg or 20)} s"}
     if word == "TuyaRename":
         # like the driver (firmware of 21 November 2026): split at the last comma, a device or a
         # sub-device by name (any case) or id; a binding without "ep" keeps the old name
@@ -563,6 +632,9 @@ class Api(BaseHTTPRequestHandler):
                             "wd": "/.extensions/TasmoFlow.tapp#"})
         elif u.path == "/api/devices":
             self.json(200, list(DEVICES.values()) if since_first_call() >= self.server.zb_delay else [])
+        elif u.path.startswith("/api/automations"):      # not /api/autoexec
+            code, obj = auto_route(u.path, q, body)
+            self.json(code, obj)
         elif u.path.startswith("/api/update"):
             code, obj = update_route(u.path, q, body)
             self.json(code, obj)
@@ -638,8 +710,28 @@ class Api(BaseHTTPRequestHandler):
                 d["name"] = m.group(2)[:32] or None
                 self.json(200, {d["addr"]: {"Name": m.group(2)[:32]}})
                 return
+            m = re.fullmatch(r"ZbStatus3 (0x[0-9A-Fa-f]{4})", c)
+            if m:      # like CmndZbStatus (dump mode 3): identity, last known data, link, as the response
+                d = DEVICES.get(m.group(1).upper().replace("0X", "0x"))
+                if d is None:
+                    self.json(200, {"ZbStatus3": "Unknown device"})
+                    return
+                st = {"Device": d["addr"], "IEEEAddr": "0x00124B00" + d["addr"][2:] + "AB12",
+                      "ModelId": d["model"], "Manufacturer": d["manufacturer"], "Endpoints": [1], "Config": []}
+                if d.get("name"):
+                    st["Name"] = d["name"]
+                st.update(d["info"])
+                st.update({"Reachable": d["reachable"], "LastSeen": d["lastseen"], "LinkQuality": d["lqi"]})
+                self.json(200, {"ZbStatus3": [st]})
+                return
             if word == "ZbPermitJoin":
                 self.json(200, {"ZbPermitJoin": "Done"})
+                return
+            mv = re.fullmatch(r'ZbSend \{"device":"(0x[0-9A-F]{4})","send":\{"(Dimmer|CT)":(\d+)\}\}', c)
+            if mv and mv.group(1) in DEVICES:     # a light's value: the lamp reports it back a moment later
+                DEVICES[mv.group(1)]["info"][mv.group(2)] = int(mv.group(3))
+                threading.Timer(0.3, push_event, (mv.group(1), {mv.group(2): int(mv.group(3)), "Endpoint": 1})).start()
+                self.json(200, {"ZbSend": "Done"})
                 return
             m = re.match(r'ZbSend \{"device":"(0x[0-9A-F]{4})","send":\{"Power":"Toggle"\}\}', c)
             if m and m.group(1) == STATE.get("unreachable"):

@@ -15,6 +15,8 @@ const VERSION = process.env.TF_VERSION;
 const CDN = `https://gnatali.github.io/TasmoFlow/v${VERSION}/app.js`;
 const SHOTS = process.argv[2];
 const PAGES = 'https://gnatali.github.io/TasmoFlow/';
+// the update fetches GitHub Pages with a timestamp in the query (update.js, fresh()): a route matches the path
+const noQuery = url => u => u.href.split('?')[0] === url.split('?')[0];
 const UPD = PAGES + 'latest.json';
 const DEVUPD = PAGES + 'dev/latest.json';
 const TAPP_URL = PAGES + `v${VERSION}/TasmoFlow.tapp`;
@@ -66,8 +68,25 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
   };
   const cards = p => p.waitForSelector('article.card >> nth=2', { timeout: 6000 });
 
+  // a small Tuya catalogue instead of GitHub Pages' (tools/build_catalogue.py's format; made-up entries)
+  const CATALOGUE = {
+    'index.json': { ref: 'test', files: [['quad_switch', 'Quad switch', [1, 2, 3, 4, 9, 10, 11, 12, 38, 42, 43, 44, 47, 48], ['keyGENERIC000001']],
+      ['cct_bulb', 'CCT lightbulb', [20, 21, 22, 23, 25, 26], ['keyLAMP000000001']],
+      ['rgb_bulb', 'RGB lightbulb', [20, 21, 22, 24, 25, 26], ['keyLAMP000000001']]] },
+    'd/cct_bulb.json': { name: 'CCT lightbulb', products: [{ id: 'keyLAMP000000001', manufacturer: 'Acme', model: 'GU10 CCT' }],
+      dps: { 20: { type: 'boolean', names: ['light'] }, 21: { type: 'string', names: ['light · work_mode'], values: ['white', 'scene'] },
+        22: { type: 'integer', names: ['light · brightness'], min: 10, max: 1000 }, 23: { type: 'integer', names: ['light · color_temp'], min: 0, max: 1000 },
+        25: { type: 'string', names: ['scene'], ro: true }, 26: { type: 'integer', names: ['timer'], min: 0, max: 86400 } } },
+    'd/rgb_bulb.json': { name: 'RGB lightbulb', products: [], dps: {} }
+  };
+  const serveCatalogue = r => {
+    const f = CATALOGUE[r.request().url().replace(/^.*\/catalogue\/v\d+\/[0-9a-f]+\//, '')];
+    return f ? r.fulfill({ json: f, headers: { 'access-control-allow-origin': '*' } }) : r.fulfill({ status: 404, body: 'none' });
+  };
+
   async function test(name, fn) {
     const ctx = await browser.newContext(ctxOpts);
+    await ctx.route(PAGES + 'catalogue/**', serveCatalogue);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -191,7 +210,7 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
   });
   // ---- local copy, saved by the interface (Diagnostics screen)
   const GZ = fs.readFileSync(path.join(ROOT, 'dist', 'pages', `v${VERSION}`, 'app.js.gz'));
-  const gzRoute = (p, body = GZ) => p.route(CDN + '.gz', r => r.fulfill({ body, contentType: 'application/gzip', headers: { 'access-control-allow-origin': '*' } }));
+  const gzRoute = (p, body = GZ) => p.route(noQuery(CDN + '.gz'), r => r.fulfill({ body, contentType: 'application/gzip', headers: { 'access-control-allow-origin': '*' } }));
   const copyOf = async api => (await (await fetch(`http://localhost:${api}/api/status?t=0123456789abcdef0123456789abcdef`)).json()).copy;
   await test('local copy: saved from Diagnostics, then loaded first, then deleted', async p => {
     await fetch('http://localhost:8384/__test/reset');
@@ -385,6 +404,74 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await r1b.locator('.tile.raw').getByText(/n'entre pas dans une phrase/).waitFor();
     if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'sentences.png'), fullPage: true });
   });
+  await test('automations: create (trigger, condition, delay that restarts), saved with its Berry, switched off, previous version', async p => {
+    const auto = async () => (await (await fetch('http://localhost:8384/api/automations?t=0123456789abcdef0123456789abcdef')).json());
+    await openFull(p);
+    await p.getByRole('button', { name: 'Règles' }).click();
+    await p.getByRole('button', { name: /^Automatisations/ }).click();
+    await p.getByText('Aucune automatisation enregistrée.').waitFor({ timeout: 4000 });
+    await p.getByRole('button', { name: /Nouvelle automatisation/ }).click();
+    const dlg = p.getByRole('dialog');
+    await dlg.getByLabel('Nom', { exact: true }).fill('Entrée');
+    await choose(dlg, 'Quand', 'Click');                                   // the button's attribute (Zigbee · Bouton salon)
+    await dlg.getByLabel('Comparaison Quand').selectOption('=');
+    await dlg.getByLabel('Valeur Quand').fill('single');
+    await dlg.getByRole('checkbox', { name: 'Si' }).check();                // a condition on the lamp's state
+    await choose(dlg, 'État 1', 'Dimmer');
+    await dlg.getByLabel('Comparaison État 1').selectOption('<');
+    await dlg.getByLabel('Valeur État 1').fill('100');
+    await choose(dlg, 'Alors 1', 'basculer');
+    await dlg.getByRole('button', { name: 'Ajouter un délai' }).click();
+    await dlg.getByLabel('Secondes 2').fill('300');
+    await dlg.getByText('5 min').waitFor();
+    await dlg.getByRole('button', { name: 'Ajouter une commande' }).click();
+    await choose(dlg, 'Alors 3', 'éteindre');
+    await dlg.getByText('Berry généré (lecture seule)').click();
+    await dlg.locator('pre.code').getByText(/a\.later\("tfa_a1_1", 300000/).waitFor();
+    await dlg.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+    await dlg.waitFor({ state: 'detached', timeout: 6000 });
+    await p.locator('.tile .chip', { hasText: 'Bouton salon · Click = single' }).waitFor();
+    await p.locator('.tile .chip', { hasText: 'attendre 5 min (relancé)' }).waitFor();
+    await p.getByText(/1 automatisation\(s\) active\(s\)/).waitFor();
+    let a = await auto();
+    if (!a.loaded || a.autos.length !== 1 || a.autos[0].cond.items[0].attr !== 'Dimmer') throw new Error('stored: ' + JSON.stringify(a));
+    // switched off: saved at once, the previous version kept
+    await p.getByLabel('Active Entrée').click();                          // shown as saved: it follows the gateway's answer
+    await p.getByText(/0 automatisation\(s\) active\(s\)/).waitFor({ timeout: 4000 });
+    a = await auto();
+    if (a.autos[0].on !== false || !a.bak) throw new Error('switch: ' + JSON.stringify(a));
+    p.once('dialog', d => d.accept());
+    await p.getByRole('button', { name: 'Version précédente' }).click();
+    await p.getByText(/1 automatisation\(s\) active\(s\)/).waitFor({ timeout: 4000 });
+    if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'automations.png'), fullPage: true });
+  });
+  await test('pickers: every writable Tuya DP from the catalogue, Zigbee Dimmer with a value (free and guided)', async p => {
+    await openFull(p);
+    await p.getByRole('button', { name: 'Règles' }).click();
+    const r3 = await rule(p, 3);
+    await r3.getByRole('button', { name: 'Phrases' }).click();
+    await r3.getByRole('button', { name: /Règle libre/ }).click();
+    const dlg = p.getByRole('dialog');
+    await dlg.getByRole('button', { name: /^Alors 1 :/ }).click();
+    const pop = dlg.getByRole('listbox');
+    await pop.getByRole('option', { name: 'countdown_1 (timer) … (0-86400)', exact: true }).waitFor({ timeout: 6000 });   // a DP no Matter binding names
+    if (await pop.getByRole('option', { name: /scene_data_v2/ }).count()) throw new Error('a read-only DP is offered');
+    await pop.getByRole('option', { name: 'Dimmer … (0-254)', exact: true }).click();
+    const box = dlg.getByLabel('Alors 1', { exact: true });
+    if ((await box.inputValue()) !== 'ZbSend {"device":"0x3C4D","send":{"Dimmer":127}}') throw new Error('Dimmer default: ' + await box.inputValue());
+    await dlg.getByRole('button', { name: 'Terminé' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    // the guided mode: the same value, asked in a field
+    await r3.getByRole('button', { name: /Règle guidée/ }).click();
+    const g = p.getByRole('dialog');
+    await g.getByLabel('Appareil déclencheur').selectOption({ label: 'Lampe salon' });
+    await g.getByRole('radio', { name: "il s'allume" }).check();
+    await g.getByLabel('Appareil à commander 1').selectOption({ label: 'Zigbee · Lampe salon' });
+    await g.getByLabel('Action 1').selectOption({ label: 'Dimmer … (0-254)' });
+    await g.getByLabel('Valeur 1').fill('200');
+    await g.getByText(/alors Lampe salon · Dimmer = 200/).waitFor();                         // the value in the command
+    await p.keyboard.press('Escape');
+  });
   await test('device pickers: Zigbee trigger and action, Tuya action, plain-language tile', async p => {
     await openFull(p);
     await p.getByRole('button', { name: 'Règles' }).click();
@@ -405,7 +492,9 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await p.keyboard.press('Escape');                                    // closes the list, not the dialog
     await pop.waitFor({ state: 'hidden' });
     await dlg.waitFor();
-    await choose(dlg, 'Quand', 'Power');                                 // a Zigbee device attribute
+    // a Zigbee device attribute: the lamp's Power (the button offers Power too)
+    await dlg.getByRole('button', { name: /^Quand :/ }).click();
+    await dlg.locator('xpath=.//div[@class="pgroup"][normalize-space()="Zigbee · Lampe salon"]/following-sibling::button[normalize-space()="Power"][1]').click();
     await dlg.getByRole('button', { name: /^Quand : Lampe salon · Power/ }).waitFor();   // closed, it reads like the tile
     await dlg.getByLabel('Comparaison').selectOption('=');
     await dlg.getByLabel('Valeur').fill('1');
@@ -639,8 +728,8 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
   });
   // ---- update of the .tapp: gateways on 8082 (releases) and 8083 (test builds) are one version behind
   const reset = (api, version, extra = '') => fetch(`http://localhost:${api}/__test/reset?version=${encodeURIComponent(version)}${extra}`);
-  const manifest = (p, url, m) => p.route(url, r => r.fulfill({ json: m, headers: { 'access-control-allow-origin': '*' } }));
-  const tappRoute = p => p.route(TAPP_URL, r => r.fulfill({ body: TAPP, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } }));
+  const manifest = (p, url, m) => p.route(noQuery(url), r => r.fulfill({ json: m, headers: { 'access-control-allow-origin': '*' } }));
+  const tappRoute = p => p.route(noQuery(TAPP_URL), r => r.fulfill({ body: TAPP, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } }));
   const latest = (extra = {}) => ({ version: VERSION, size: TAPP.length, sha256: TAPP_SHA, tapp: `v${VERSION}/TasmoFlow.tapp`, ...extra });
   await test('update: a newer version shows a banner with a button over every screen; "Later" hides it', async p => {
     await reset(8386, '0.0.9');
@@ -708,7 +797,7 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await p.route(CDN, r => r.fulfill(jsBody(APP)));
     await manifest(p, UPD, latest());
     let fetched = false;
-    await p.route(TAPP_URL, r => { fetched = true; r.abort(); });
+    await p.route(noQuery(TAPP_URL), r => { fetched = true; r.abort(); });
     await p.goto('http://localhost:8082/tf');
     await expectSource(p, 'github');
     await p.getByRole('button', { name: 'Mettre à jour' }).click();
@@ -741,6 +830,87 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await manifest(q, DEVUPD, latest({ version: '0.1.0-dev.aaaaaaa', tapp: 'TasmoFlow.tapp' }));
     await q.goto('http://localhost:8083/tf');
     await q.waitForFunction(() => window.TASMOFLOW && window.TASMOFLOW.source === 'github', null, { timeout: 8000 });
+  });
+  await test('Zigbee card: Dimmer slider like a Tuya light, the lamp reports the value back', async p => {
+    await openFull(p);
+    const lamp = p.locator('article.card', { has: p.getByRole('heading', { name: 'Lampe salon', exact: true }) });
+    await lamp.waitFor({ timeout: 6000 });
+    const dim = lamp.getByRole('slider', { name: 'Intensité' });
+    if ((await dim.inputValue()) !== String(Math.round(180 / 254 * 100))) throw new Error('slider at ' + await dim.inputValue());
+    await dim.fill('50');
+    const st = async () => (await (await fetch('http://localhost:8384/api/cmd?t=0123456789abcdef0123456789abcdef&c=ZbStatus3%200x3C4D')).json()).ZbStatus3[0].Dimmer;
+    for (let i = 0; i < 30 && (await st()) !== 127; i++) await wait(100);
+    if ((await st()) !== 127) throw new Error('ZbSend Dimmer not sent: ' + (await st()));
+    await lamp.getByRole('slider', { name: 'Température de couleur' }).count().then(n => { if (n) throw new Error('CT slider without CT'); });
+  });
+  await test('Zigbee details sheet: identity from ZbStatus3, link, attributes with their source, rules naming it', async p => {
+    const api = c => fetch('http://localhost:8384/api/cmd?t=0123456789abcdef0123456789abcdef&c=' + encodeURIComponent(c)).then(r => r.json());
+    await api('Rule3 on ZbReceived#0x3C4D#Dimmer>100 do Power1 on endon');
+    await openFull(p);
+    const lamp = p.locator('article.card', { has: p.getByRole('heading', { name: 'Lampe salon', exact: true }) });
+    await lamp.waitFor({ timeout: 6000 });
+    await lamp.getByRole('button', { name: 'Détails Lampe salon' }).click();
+    const dlg = p.getByRole('dialog');
+    await dlg.getByText('0x00124B003C4DAB12').waitFor({ timeout: 4000 });                     // the IEEE address, from ZbStatus3
+    await dlg.getByText('TRADFRI bulb E27').first().waitFor();
+    await dlg.getByText('routeur', { exact: true }).waitFor();
+    await dlg.getByText('Attributs (2)').waitFor();
+    const row = a => dlg.locator('table.sheet tr', { has: p.locator('td:first-child', { hasText: new RegExp('^' + a + '$') }) });
+    await row('Dimmer').getByText('Rule3 (déclencheur)').waitFor();
+    await row('Dimmer').getByText('passerelle').waitFor();
+    await dlg.locator('.sheet-rules').getByText(/^Rule3 · 1 référence · inactive$/).waitFor({ timeout: 4000 });
+    await api('ZbSend {"device":"0x3C4D","send":{"Power":"Toggle"}}');                         // the lamp answers: an event
+    await row('Power').getByText(/^événement /).waitFor({ timeout: 4000 });
+    if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'zigbee-sheet.png') });
+    await dlg.getByRole('button', { name: 'Terminé' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    // a sensor on battery: its battery in the link, its readings as rows
+    const sensor = p.locator('article.card', { has: p.getByRole('heading', { name: 'Capteur bureau', exact: true }) });
+    await sensor.getByRole('button', { name: 'Détails Capteur bureau' }).click();
+    await dlg.getByText('64 %').waitFor({ timeout: 4000 });
+    await row('Temperature').getByText(/^\d+(\.\d+)?$/).waitFor();                            // a reading (the simulator changes it)
+    await dlg.getByText('Aucune règle ne le cite.').waitFor();
+    await dlg.getByRole('button', { name: 'Terminé' }).click();
+    await api('Rule3 "');
+  });
+  await test('Tuya details sheet: identity, every DP with its code, use and source, no key', async p => {
+    await openFull(p);
+    const lamp = p.locator('article.card', { has: p.getByRole('heading', { name: 'Lampe bureau', exact: true }) });
+    await lamp.waitFor({ timeout: 6000 });
+    await lamp.getByRole('button', { name: 'Détails Lampe bureau' }).click();
+    const dlg = p.getByRole('dialog');
+    await dlg.getByText('00000000000000lamp01').waitFor({ timeout: 4000 });                 // the id, from TuyaConfig
+    await dlg.getByText('Points de données (6)').waitFor();
+    const row = dp => dlg.locator('table.sheet tr', { has: p.locator('td:first-child', { hasText: new RegExp('^' + dp + '$') }) });
+    await row(22).getByText('bright_value_v2').waitFor();
+    await row(22).getByText('Matter · Lampe bureau (bri) · hors Matter').waitFor();          // binding disabled: still says what the DP is
+    await row(22).getByText('passerelle').waitFor();                                           // from TuyaStatus
+    if ((await row(26).textContent()).includes('passerelle')) throw new Error('DP 26 has a value before any event');
+    await p.evaluate(t => fetch('http://localhost:8384/api/cmd?t=' + t + '&c=' + encodeURIComponent('TuyaSend Lampe bureau,26,30')), '0123456789abcdef0123456789abcdef');
+    await row(26).getByText(/^événement /).waitFor({ timeout: 4000 });                          // a DP the gateway does not keep, seen in an event
+    await row(26).getByText('30', { exact: true }).waitFor();
+    // product: no product id yet, matched on the DPs alone; Identify runs TuyaScan and keeps the id
+    await dlg.getByRole('link', { name: 'CCT lightbulb' }).waitFor({ timeout: 4000 });
+    await dlg.getByText(/probable, 6\/6 DP\)/).waitFor();
+    await row(22).getByText('light · brightness · integer 10-1000').waitFor();
+    await dlg.getByRole('button', { name: 'Identifier (découverte de 10 s)' }).click();
+    await dlg.getByText('keyLAMP000000001').waitFor({ timeout: 6000 });
+    await dlg.getByText(/même identifiant produit/).first().waitFor();
+    if (!(await p.evaluate(() => localStorage.getItem('tf-product-keys') || '')).includes('keyLAMP000000001')) throw new Error('product id not kept');
+    if (/\*\*\*|"key"/.test(await dlg.textContent())) throw new Error('the masked key is shown');
+    if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'tuya-sheet.png') });
+    await p.setViewportSize({ width: 360, height: 740 });
+    const box = await dlg.boundingBox();
+    if (box.x < 0 || box.x + box.width > 361) throw new Error('sheet wider than a phone: ' + JSON.stringify(box));
+    if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'tuya-sheet-mobile.png') });
+    await dlg.getByRole('button', { name: 'Terminé' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    // a reading, divided, with its unit
+    const clamp = p.locator('article.card', { has: p.getByRole('heading', { name: 'Pince', exact: true }) });
+    await clamp.getByRole('button', { name: 'Détails Pince' }).click();
+    await dlg.locator('table.sheet tr', { hasText: 'Capteur · Total energie' }).getByText('12.34 kWh').waitFor({ timeout: 4000 });
+    await dlg.getByText(/Aucun code connu/).waitFor();
+    await dlg.getByRole('button', { name: 'Terminé' }).click();
   });
   await test('Tuya: cards, switches, slider, readings, event back, offline device', async p => {
     await openFull(p);
@@ -868,8 +1038,8 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await tv.getByRole('button', { name: 'TV · allumé' }).waitFor({ timeout: 4000 });
     const kitchen = p.locator('article.card', { has: p.getByRole('heading', { name: 'Cuisine, bas', exact: true }) });
     await kitchen.waitFor();
-    // (it can still be renamed: TuyaRename splits at the last comma)
-    if (await kitchen.getByRole('button', { name: /^(?!Renommer)/ }).count()) throw new Error('a device that cannot be addressed offers a control');
+    // (it can still be renamed: TuyaRename splits at the last comma, and its details read)
+    if (await kitchen.getByRole('button', { name: /^(?!Renommer|Détails)/ }).count()) throw new Error('a device that cannot be addressed offers a control');
     if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'tuya.png'), fullPage: true });
   });
   await test('drivers starting (full): notes, functions off, looks again by itself, then on', async p => {
@@ -1016,6 +1186,25 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await dlg.waitFor({ state: 'detached', timeout: 6000 });
   };
 
+  await test('SetOption83 on: a name with a space is offered, a trigger by address is flagged and fixed', async p => {
+    await rnCmd('Rule3 on ZbReceived#0x5E6F#Temperature>25 do Power1 on endon');
+    await openRn(p);
+    await p.getByRole('button', { name: 'Règles' }).click();
+    const r3 = await rule(p, 3);
+    await r3.getByRole('button', { name: 'Phrases' }).click();
+    await r3.locator('.tile').getByText(/désigne Capteur bureau par son nom/).waitFor({ timeout: 4000 });
+    await r3.getByRole('button', { name: 'Modifier' }).click();
+    const dlg = p.getByRole('dialog');
+    await dlg.getByRole('button', { name: 'Corriger le déclencheur' }).click();
+    if (await dlg.getByText(/désigne Capteur bureau par son nom/).count()) throw new Error('warning still shown after the fix');
+    await dlg.getByRole('button', { name: 'Terminé' }).click();
+    await r3.getByRole('button', { name: 'Enregistrer' }).click();
+    for (let i = 0; i < 40 && !(await rnRule(3)).includes('#Capteur bureau#'); i++) await wait(100);
+    const text = await rnRule(3);
+    if (text !== 'on ZbReceived#Capteur bureau#Temperature>25 do Power1 on endon') throw new Error('Rule3: ' + text);
+    await rnCmd('Rule3 "');
+  });
+
   await test('rename a Zigbee device: ZbName, then its triggers (SetOption83 on) and ZbSend in the rules', async p => {
     await rnCmd('Rule3 on ZbReceived#Capteur_bureau#Temperature>25 do ZbSend {"device":"Capteur bureau","send":{"Power":1}} endon');
     await openRn(p);
@@ -1026,8 +1215,8 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     if (await dlg.getByRole('button', { name: 'Renommer', exact: true }).isEnabled()) throw new Error('a used name can be saved');
     await dlg.getByLabel('Nouveau nom').fill('Capteur, bureau');
     await dlg.getByRole('alert').filter({ hasText: 'virgule' }).waitFor();
-    await dlg.getByLabel('Nouveau nom').fill('Capteur bureau 2');
-    await dlg.getByText(/ne pourront plus|ne seront plus utilisables/).waitFor();     // a space, SetOption83 on
+    await dlg.getByLabel('Nouveau nom').fill('Capteur #2');
+    await dlg.getByText(/ne pourront plus|ne seront plus utilisables/).waitFor();     // a #, SetOption83 on
     await dlg.getByRole('button', { name: 'Fermer' }).click();
     await rename(p, 'Capteur bureau', 'Capteur_bureau', 'Rule3 (1)');                 // ZbSend by name
     await p.getByRole('heading', { name: 'Capteur_bureau' }).waitFor({ timeout: 4000 });

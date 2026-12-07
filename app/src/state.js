@@ -11,6 +11,12 @@ const T0 = performance.now();
 export const RECHECK_MAX = 24;                      // x 5 s: the full interface gives up after 2 minutes
 export const LOCAL = { id: 'local', name: '', api: cfg.api, token: cfg.token };
 
+// Tuya product ids found by TuyaScan, by device id (ids are unique across gateways): kept in the
+// browser so that the scan is run once. Not secret (the local key is), never sent anywhere.
+const KEYS = 'tf-product-keys';
+function readKeys() { try { return JSON.parse(localStorage.getItem(KEYS)) || {}; } catch (e) { return {}; } }
+function saveKeys(k) { try { localStorage.setItem(KEYS, JSON.stringify(k)); } catch (e) { /* private mode: for this page only */ } }
+
 export const S = createStore({
   tab: 'devices',
   gws: [],                  // other gateways: [{ id, name, api, token }] (full interface, gateways.js)
@@ -26,6 +32,9 @@ export const S = createStore({
   live: false,
   stopped: false,           // the gateway stopped this page's event stream: more than three were open
   error: null,
+  productKeys: readKeys(),
+  autos: null,              // { loaded, error, bak, list } of the automations (auto.js), or { failed }
+  products: null,           // { "<Tuya device>": its catalogue entry } for the rule pickers (catalogue.js, loadProducts)  // Tuya device id -> product id, from TuyaScan (the details sheet), kept in the browser
   startMs: 0,
   consoleOut: ''
 });
@@ -184,6 +193,12 @@ function connectEvents() {
     lastSeq = ev.seq;
     let unknown = false;
     let unknownTuya = false;
+    if (ev.type === 'tuyascan') {                       // the discovery's result (tasmoflow.be, since 22 November 2026)
+      const productKeys = { ...S.get().productKeys };
+      for (const d of ev.devices || []) if (d && d.id && d.product_key) productKeys[d.id] = d.product_key;
+      saveKeys(productKeys);
+      S.set({ productKeys, scanAt: Date.now(), products: null });   // matched again with the product ids
+    }
     S.set(s => {
       const events = [ev, ...s.events].slice(0, 100);
       let devices = s.devices;
@@ -194,7 +209,9 @@ function connectEvents() {
         const n = tuya.nodes[ev.name];
         const on = ev.connected !== false;
         if (n) {
-          const nodes = { ...tuya.nodes, [ev.name]: { ...n, connected: on, dps: { ...n.dps, ...ev.dps } } };
+          const seen = { ...n.seen };                       // when each DP was last seen in an event (the details sheet)
+          for (const k in ev.dps || {}) seen[k] = Date.now();
+          const nodes = { ...tuya.nodes, [ev.name]: { ...n, connected: on, dps: { ...n.dps, ...ev.dps }, seen } };
           for (const c of ((tuya.conf || {})[ev.name] || {}).children || []) if (nodes[c.name]) nodes[c.name] = { ...nodes[c.name], connected: on };
           tuya = { ...tuya, nodes };
         } else unknownTuya = true;
@@ -205,7 +222,9 @@ function connectEvents() {
         // xdrv_23_zigbee_6_0_commands.ino): not a sign of life; any other message is one
         if (d && ev.attrs.Reachable === false) devices = { ...devices, [ev.device]: { ...d, reachable: false } };
         else if (d) {
-          devices = { ...devices, [ev.device]: { ...d, attrs: { ...d.attrs, ...ev.attrs }, reachable: true,
+          const seen = { ...d.seen };                     // when each attribute was last seen in an event (the details sheet)
+          for (const k in ev.attrs) seen[k] = Date.now();
+          devices = { ...devices, [ev.device]: { ...d, attrs: { ...d.attrs, ...ev.attrs }, seen, reachable: true,
             lqi: ev.attrs.LinkQuality != null ? ev.attrs.LinkQuality : d.lqi, seenAt: Date.now() } };
         } else unknown = true;
       }
@@ -253,7 +272,7 @@ function switchTo(gw) {
   closeEvents();
   api = client(gw);
   lastSeq = 0;
-  S.set({ gw, status: null, devices: null, tuya: null, drivers: {}, recheck: 0, rules: null, events: [], live: false, stopped: false, error: null });
+  S.set({ gw, status: null, devices: null, tuya: null, products: null, autos: null, drivers: {}, recheck: 0, rules: null, events: [], live: false, stopped: false, error: null });
   start();
 }
 

@@ -115,6 +115,12 @@ below). Reinstalling the `.tapp` is only needed when `extension/` changed. A loc
 accepted by the `.tapp` of the same run (`APP_SHA`), and a gateway that has one keeps running it:
 delete it (Diagnostics) to see a new run's interface.
 
+A test build also loads **Eruda** (`app/src/devtools.js`, since 23 November 2026, asked for by
+Guillaume): a console and inspector inside the page (https://github.com/liriliri/eruda, MIT), to read
+errors, logs and requests on a phone. A floating button opens it. Version 3.4.3 from jsDelivr, with
+its SRI hash; only when `__BUILD__` is set (`TF_BUILD`, the `preview` job): esbuild drops the code from
+a release build. Offline, it is simply not loaded.
+
 ### Updating the .tapp
 
 Decision of 11 November 2026: a simple update from the interface, with the **browser as relay**.
@@ -126,7 +132,11 @@ verified and costs the gateway nothing.
 1. **Publication.** Each tag publishes on GitHub Pages `latest.json` (`version`, `size`, `sha256`,
    `tapp`) and `vX.Y.Z/TasmoFlow.tapp` (`pack_tapp.py`); a test build publishes `dev/latest.json`
    next to `dev/TasmoFlow.tapp`. A GitHub release asset cannot be fetched by the browser (no CORS,
-   redirect), Pages can.
+   redirect), Pages can. The page fetches the manifest, the `.tapp` and the local copy's `app.js.gz` with
+   a timestamp in the query (`update.js`, `fresh()`, since 22 November 2026): `cache: 'no-store'` only
+   skips the browser's cache, and GitHub Pages' CDN keeps its copy for up to 10 minutes
+   (`max-age=600`). A stale `dev/latest.json` with a new `.tapp` made a test update fail with "the
+   downloaded file does not have the announced size".
 2. **Detection** (`app/src/update.js`, `initUpdate()`, since 18 November 2026; the loader did it
    before): the interface reads the manifest of its channel (`cfg.upd`, no cache) once started.
    *Release*: update if the manifest's version is numerically newer. *Test build*
@@ -491,6 +501,61 @@ DPs of a disabled binding (it kept only DP 20 and 34 of the `light3`), so a slid
 value is marked `?` until the device reports a change; `"keep": [21, 22, 24]` in `tuya.json` keeps
 them.
 
+### Details sheet (22 November 2026)
+
+A **Details** button on each Zigbee and Tuya card opens a read-only sheet with the same layout for
+both families (`sheet.js`, logic in `sheet_model.js`; interface only, no `.tapp` to install again):
+identity, link, one row per value with what uses it and where the value comes from, then the rule
+sets that name the device. Tuya feasibility and measurements:
+[investigations/tuya-device-details-2026-11.md](investigations/tuya-device-details-2026-11.md).
+
+- **Read when it opens**: `ZbStatus3 <address>` for Zigbee (Tasmota answers it as the command's
+  response: `CmndZbStatus` in `xdrv_23_zigbee_A_impl.ino`, dump mode 3 of
+  `Z_Device::jsonDumpSingleDevice` in `xdrv_23_zigbee_2a_devices_impl.ino`: IEEE address, model,
+  manufacturer, endpoints, last known data, battery, `LastSeen`, `LinkQuality`; `ZbInfo` publishes
+  instead of answering); `TuyaConfig <device>` for Tuya (one entry, no lasting memory cost measured).
+  The rest is already in the interface's state.
+- **Identity**: Zigbee: name, short and IEEE address, model, manufacturer, endpoints, router or end
+  device, Matter or Hue emulation when off. Tuya: name, id, sub-device id and its Tuya gateway (or a
+  gateway's sub-devices), IP, protocol, `keep`; never the local key (masked by the firmware as `***`,
+  the field is not shown). **Link**: Zigbee LQI, last message, unreachable, battery (and when it was
+  read); Tuya connected or not.
+- **Rows**: a Zigbee attribute (identity and link left out) or a Tuya DP (from the import's `codes`,
+  every DP of the device). Value (a Tuya sensor divided, with its unit), **used by** (the rule sets'
+  triggers and commands for both, plus Matter bindings and sensors for Tuya), **source**: *gateway*
+  (`ZbStatus3`, `TuyaStatus`) or *event* with the time it was seen (`state.js` notes it per attribute
+  or DP, `seen`). Tasmota keeps only a device's last state and the Tuya driver only the DPs it uses, so
+  some rows have no value until the device sends it while the interface is open (a button's press, a
+  DP no binding uses); a row can come from a rule alone.
+- **Rules that name the device**: Zigbee `ZbReceived#<name or address>`, `ZbState#ShortAddr=<address>`,
+  `ZbSend {"device":...}`; Tuya `TuyaSend <name or id>`, `TuyaConnected` / `TuyaDisconnected`; Berry
+  rules whose trigger names it.
+- **Product** (same place in both sheets): Zigbee model and manufacturer; for Tuya, the product id and
+  the closest entries of a catalogue (22 November 2026). **Identify** runs `TuyaScan 10`; `tasmoflow.be`
+  relays its result, published once at the end and run through the rules (`TuyaLocal.report()`, then
+  `tasmota.publish_result()`: `xdrv_52_3_berry_tasmota.ino`, `l_publish_result`), as a `tuyascan`
+  event with each device's id and product id only; the interface keeps them in the browser
+  (`tf-product-keys`, by device id). The catalogue is built from **tuya-local** (MIT, its notice
+  published with it) at the commit pinned in `app/src/catalogue.js` (`TUYA_LOCAL_REF`) by
+  `tools/build_catalogue.py` (`tools/catalogue.sh` in the workflow, release and test builds), and
+  published on GitHub Pages under `catalogue/v<format>/<commit>/` (format 2 since 23 November 2026: `ro`, a read-only DP): `index.json` (every entry's DP numbers and
+  product ids, 205 KB, 64 KB gzip, fetched once) and `d/<entry>.json` (one product's DPs: names, type,
+  range, unit, scale, values). `matchProducts()` scores each entry on the DP numbers (Jaccard) plus
+  0.15 when it lists the device's product id: generic product ids are shared by unrelated products
+  (measured on the gateway: the 4-channel relay's id names three wrong entries, its DPs the right
+  one). The best entries are shown with how sure the match is, a link to the tuya-local file, and a
+  **Catalogue** column per DP. Offline or from the local copy without GitHub: "out of reach". The
+  Zigbee counterpart (a catalogue of Zigbee products) is not needed for now: Tasmota names the
+  attributes itself.
+
+### Card controls, Zigbee like Tuya (23 November 2026)
+
+A Zigbee card offers the same sliders as a Tuya light (`tuya.js` `Control`, shared): **Dimmer** as a
+percentage (0-254) and **Colour temperature** (`CT`, 153-500 mireds) for a device that reported them
+(`zbControls()`); a change sends `ZbSend {"device":"0x1234","send":{"Dimmer":127}}` and the lamp's
+report moves the slider. A Tuya device without a Matter binding names its switches by the import's
+code (`switch_1`) instead of `DP 1`.
+
 ### Drivers at opening
 
 Once the status and the Tuya state are read, `detect()` (`app/src/state.js`) sets `S.drivers`:
@@ -602,15 +667,31 @@ Plan (v0.2 step 1, **written**, to check on the gateway: the **Rules** screen, `
   (`src` kept). Triggers and commands use one **choice field**: closed it reads like the tile (`Lampe salon · Power`), open it lists everything as a tree (a group per device) with the current item highlighted; The list floats over everything (`position: fixed`, placed from the field, above it when there is more room there, following it while the dialog scrolls): inside the scrolling dialog an absolute list was cut off. *Custom...* turns it into a text field, so any Tasmota trigger or command can still be written. A `<select>` shows the same text open and closed, and a `<datalist>` only offers what matches the text already typed, so neither fits. `tests/rules_model_test.js`
   (CI) checks parsing, the writing of every shape, and that nothing is rewritten. **Device pickers** (`rules_devices.js`):
   next to each trigger and command field a list offers the common ones, then the gateway's own
-  devices. *Zigbee triggers*: `ZbReceived#<key>#<attribute>` for each attribute a device reported;
+  devices. *Zigbee triggers*: `ZbReceived#<key>#<attribute>` for each attribute of a device's last state (`ZbInfo`), then each one seen in
+  the event stream or in the rule sets' `ZbReceived` triggers (`seenAttrs()`; the guided mode offers the same
+  list); a device with nothing but its battery (a button: `ZbInfo` keeps no `Power` for an SNZB-01P) or
+  nothing at all gets `Power` first;
   per Tasmota's source (`tasmota/tasmota_xdrv_driver/xdrv_23_zigbee_2a_devices_impl.ino`,
   `Z_Device::jsonPublishAttrList`, firmware commit `a281cece`) `<key>` is the friendly name only
   if `SetOption83` is on and the device has one, else the short address `0x%04X`, so the editor
-  reads `SetOption83` and writes the right key; a name with a space cannot be a trigger and is
-  left out with a hint. *Zigbee actions*: `ZbSend {"device":"0x1234","send":{"Power":"On"}}`
-  (on, off, toggle; by address, which never changes) for devices with a `Power` attribute.
+  reads `SetOption83` and writes the right key. A name with a space is fine (since 21 November 2026:
+  Tasmota takes the trigger as all the text between `ON ` and ` DO `, `xdrv_10_rules.ino`
+  `RuleSetProcess`, and finds each `#` part as a JSON key without case, `RulesRuleMatch` and
+  `JsonParserObject::operator[]`); left out with a hint: `#=<>!|"'`, spaces doubled or at either end, and
+  the words `do`, `endon`, `break`, `and`, `or`. A `ZbReceived` trigger whose key is not the one Tasmota
+  writes (the address with `SetOption83` on and a named device, the name with it off) never fires: the
+  tile and the form say so, and the form offers to fix it (`keyMismatch()`). *Zigbee actions*: `ZbSend {"device":"0x1234","send":{"Power":"On"}}`
+  (on, off, toggle; by address, which never changes) for devices with a `Power` attribute, and since
+  23 November 2026 `Dimmer` (0-254) and `CT` (153-500 mireds) for devices that have them, with a
+  default value to change (`tpl` item: the free form opens the text, the guided mode asks for the value).
   *Tuya actions*: `TuyaSend <name>,<dp>,true|false|toggle` per switch, `TuyaSend <name>,<dp>,` to
-  complete for a slider (a name with a comma goes by its id, or is left out without one). *Tuya triggers* are not offered: the
+  complete for a slider (a name with a comma goes by its id, or is left out without one); since
+  23 November 2026 also **every other writable DP** (`tuyaDps()`): those of the import's `codes`, of the
+  device's catalogue entry (`loadProducts()`: the details sheet's first match, probable or possible;
+  read-only DPs, a tuya-local sensor, left out; catalogue format 2, `catalogue/v2/<commit>/`) and of
+  its state; a boolean gives on, off, toggle, an integer a value with its range, a list of values one
+  item each, named by code and catalogue name (`countdown_1 (countdown) … (0-86399)`); read back as
+  `Récepteur radio · relay_status = memory`. *Tuya triggers* are not offered: the
   `Tuya#Dps#<dp>` rule does not see the device name (Berry rules will). Sentences read in plain
   language where the pattern is known (`Lampe · Power = 1`, `basculer Lampe`). The attributes
   listed are the ones a device has reported since the interface opened or in its last state:
@@ -653,7 +734,7 @@ Plan (v0.2 step 1, **written**, to check on the gateway: the **Rules** screen, `
 - **Guided mode** (v0.2, written on 12 November 2026; full interface only: `rules_guided.js`, logic in
   `rules_guided_model.js`, dialog shared with the form in `rules_modal.js`; no change on the gateway, no
   `.tapp` to install again). The *Guided rule* tile opens a dialog in two steps. **1. When**: a list
-  of the Zigbee devices that can start a rule (the same as the pickers: a name with a space is left
+  of the Zigbee devices that can start a rule (the same as the pickers: a name no trigger can carry is left
   out), then *What happens?* in words: for `Power` "it turns on" (`=1`), "it turns off" (`=0`), "it
   changes state"; for any other attribute "every message" and the values this device was seen with
   (the messages received since the interface opened, and its last state; one-word values only).
@@ -689,6 +770,55 @@ Plan (v0.2 step 1, **written**, to check on the gateway: the **Rules** screen, `
 - **Crash protection.** After several quick crashes, Tasmota starts without Berry and disables
   every rule: TasmoFlow reports it and offers to enable them again.
 
+## Automations (Berry engine)
+
+Started on 23 November 2026 (Guillaume's choice), from the specification (F3.2 to F3.8, F3.11,
+"Moteur d'actions"): what a Tasmota rule set cannot do, run on the gateway with the browser closed.
+
+- **Source of truth**: the automations in JSON (`tf_automations.json` on the gateway, step 2). Format and
+  generator: `app/src/auto_gen.js`. An automation has triggers (any of them starts it: a Zigbee
+  attribute, by address and by name so that `SetOption83` does not matter; **a DP of a given Tuya
+  device**, which a Tasmota rule cannot single out; a Tuya device connecting; any Tasmota trigger), an
+  optional condition (**all** or **any** of several device states, read when it fires) and steps
+  (commands, and **delays**: the next steps later, with *restart* for "off 5 minutes after the last
+  motion"). Simple rules stay in the sentence editor (`Rule1` to `Rule3`).
+- **Generator in the browser** (saves the gateway's memory): the enabled automations without error
+  become `/tf_automations.be` (not `/tf_auto.be`, renamed on 29 November 2026: Berry's `import` looks
+  first in the caller's folder, `be_module.c` `load_package()`, so with a `.tapp` at the root that file
+  would have been loaded instead of the API module `tf_auto`), a function that registers each trigger through `extension/tf_autolib.be`
+  (`on`, `zb`, `tuya`, `tuyaconn`, `cmd`, `later`, `zbget`, `tuyaget`, `cmp`, `stop`). Every rule gets
+  its own id: `tasmota.add_rule(pattern, f, id)` first removes a rule with the same pattern and id
+  (`tasmota_class.be`), so two automations on the `Tuya` event would replace each other. `stop()`
+  removes every rule and delay before a new version is loaded. Strings are written as Berry literals
+  (`q()`), names stay in comments with line breaks removed.
+- **Values**: `cmp()` compares booleans and `true`/`false`/`on`/`off` as 1/0, numbers as numbers,
+  anything else as text (equal or not). States are read when the condition is evaluated:
+  `ZbStatus3 <address>` (answered as the command's response) and `TuyaStatus <device>` (the DPs the
+  Tuya driver keeps: an unknown one makes its comparison false).
+- **Tests**: `tests/rules_model_test.js` (the generated text), `tests/tf_auto_test.be` in CI on
+  standard Berry, strict mode, with a fake Tasmota that follows `tasmota_class.be`: it runs the Berry
+  generated for `tests/auto_sample.js`'s automations with `tf_autolib.be` (and its minified copy of
+  the `.tapp`), fires events, moves time on, and checks the commands sent, the restarted delay, the
+  conditions and `stop()`.
+- **On the gateway** (step 2, 23 November 2026): `tasmoflow.be` `start_auto()` runs `/tf_automations.be` at
+  boot (browser closed) and after each change, removing the previous rules and delays first; without
+  that file nothing is loaded (no RAM at rest). An automation's exception is logged, not raised:
+  `tasmota_class.be` runs neither rules nor timers under `try`, and one exception would skip the other
+  rules of the event (`tf_autolib.safe()`). The API is `extension/tf_automations.be` (loaded at the first
+  request, freed with the server): `/api/automations` (state and the JSON), `/api/automations_put`
+  (base64 pieces of `<file>.new`, as an update), `/api/automations_apply` (sizes, the Berry compiled
+  with `compile()` before anything is replaced, then the current files kept as `.bak` and the new
+  ones started; if they fail to start, the previous ones come back and the new ones are dropped),
+  `/api/automations_restore`. Not `/api/auto…`: `tf_http.be` dispatches to the first prefix that
+  matches, which would take `/api/autoexec`. Each file 16 KB at most (the Berry is read whole).
+- **Screen** (step 3): an **Automatisations** section of the Rules screen (`auto_view.js`, model
+  `auto_model.js`, client `auto.js`): tiles in plain language with a switch, **Modify**,
+  **Duplicate**, **Delete**, **Previous version**; the editor (dialog) has the name, the triggers
+  (the gateway's events, every Zigbee attribute and every Tuya DP of each device, read-only ones
+  included, and the Tuya connections), the condition (all or any; Zigbee and Tuya states), the steps
+  (commands from the rule pickers, delays in seconds with *restart*) and the generated Berry read only.
+  Each change is saved at once (no unsaved state); the state line says how many run.
+
 ## Renaming devices
 
 The **Rename** button of a card (`rename.js`, model in `rename_model.js`) changes the name with
@@ -697,7 +827,7 @@ the gateway's own command, then offers to rewrite the rule sets that name the de
 
 | Where the name is used | Zigbee (`ZbName <addr>,<name>`) | Tuya (`TuyaRename <name>,<new name>`) |
 |---|---|---|
-| Rule triggers | `ZbReceived#<key>#...`: the key is the name only with `SetOption83` on, else the address (nothing to change); a name with a space or `#=<>!\|"` cannot be a trigger (warning) | `TuyaConnected#Name=<name>`, `TuyaDisconnected#Name=<name>` |
+| Rule triggers | `ZbReceived#<key>#...`: the key is the name only with `SetOption83` on, else the address (nothing to change); a name with `#=<>!\|"'`, doubled or outer spaces or the words `do`, `endon`, `break`, `and`, `or` cannot be a trigger (warning); a trigger with the wrong key is flagged | `TuyaConnected#Name=<name>`, `TuyaDisconnected#Name=<name>` |
 | Rule commands | `ZbSend {"device":"<name>"...}` (an emptied name: the address) | `TuyaSend <name>,...` (a name with a comma goes by its id: unchanged) |
 | Berry rules, `autoexec.be` | read only here: the Berry rules naming the device are listed | same |
 | Matter | a Zigbee endpoint may name its device (`zigbee_device`, short address or name, resolved by `zigbee.find()` in `Matter_z_Zigbee.be`): a warning says to change it there | a binding without `"ep"` took the device name: `TuyaRename` writes the old name as its `"ep"`, so the endpoint and Google Home keep it |
@@ -748,14 +878,14 @@ Results of 6 and 9 November 2026 (gateway with the Tuya driver). `[x]` passed, `
 - [x] v0.1: with the uncached loading, the memory partly returns 5 minutes after the last tab is closed: 59 KB free / Berry 48 KB with the interface open, 69 KB / 39 KB after (75 KB / 35 KB before the first opening)
 - [x] v0.2 (11 November 2026, two updates in a row, `dev.1688247` to `dev.e00d0d6` to `dev.f34f8c7`): update (`.tapp` of the previous test build installed, then run `Build` again): `/tf` shows the light interface with the banner and **Update**; the button sends the file, the page waits then reloads on the new build (`dev.<commit>` in the header), `TasmoFlow.tapp.bak` exists next to `TasmoFlow.tapp`, no `.new` is left, no `.tapp` in both `/` and `/.extensions/`; **Later** opens the usual interface; memory at rest and with an interface open unchanged (`tf_update.be` is compiled only when used)
 - [ ] v0.2: update, failure cases: power cut during the transfer (the `.new` is not loaded at boot), a wrong `sha256` in `latest.json` (refused, nothing changed)
-- [ ] v0.2: Berry section: the rules list matches `Br print(tasmota._rules)` with their owner, and `autoexec.be` shows as text (`.tapp` installed again, `Restart 1`; the route is new)
+- [x] v0.2 (21 November 2026, checked on the gateway, Guillaume): Berry section: the rules list matches `Br print(tasmota._rules)` with their owner, and `autoexec.be` shows as text (`.tapp` installed again, `Restart 1`; the route is new)
 - [ ] v0.2: conflicts: two enabled rule sets that toggle the same light on the same trigger show the banner "Rules that may clash"; it disappears when one is switched off
 - [ ] v0.2: device pickers: in a new rule, the trigger list offers your Zigbee devices (attributes they reported) and the command lists offer `ZbSend` (on, off, toggle) and your Tuya devices; with `SetOption83` on and a named device, the trigger carries the name (`ZbReceived#Lampe#Power`), off the address; the saved rule works (press the button, the light toggles); the sentence reads `Lampe · Power = 1` / `basculer Lampe`
 - [ ] v0.2: guided mode: *Guided rule*, pick the real button, *Learn: press the button*, press it: the device, `Click` and the value it sent are filled in and the sentence reads right; pick a lamp as the action, *Create the rule*, Save: pressing the button switches the lamp (on the gateway, with the interface closed); learning with no device chosen ignores the periodic readings of a sensor and takes the first button press
 - [ ] v0.2: device connected (Zigbee): a rule `on ZbState#ShortAddr=0x<lamp> do ...` (picked as *connected* in the trigger list of a lamp): unplug the lamp, plug it back in: the rule fires (log line `RUL: ZBSTATE#SHORTADDR=...`); a battery sensor never fires it
 - [ ] v0.2: device connected (Tuya, needs the firmware with `TuyaConnected` / `TuyaDisconnected`): `on TuyaConnected#Name=<device> do ...` fires when the device is switched back on, and `TuyaDisconnected#Name=<device>` when it is switched off; a name with a comma works
-- [ ] v0.2: several triggers and else if: three triggers on one sentence give three `on ... endon` blocks in the Text view and one tile when read back; an `elseif` branch runs when its condition holds (`Var1`)
-- [ ] v0.2: Sentences view: a rule set typed in Text view shows as sentences; editing a trigger value, adding an `if` / `else` and a second command, adding and deleting a rule, then Save gives the expected text (`Rule<n>` in the console); a rule that fits no sentence stays text
+- [x] v0.2 (21 November 2026, checked on the gateway, Guillaume): several triggers and else if: three triggers on one sentence give three `on ... endon` blocks in the Text view and one tile when read back; an `elseif` branch runs when its condition holds (`Var1`)
+- [x] v0.2 (21 November 2026, checked on the gateway, Guillaume): Sentences view: a rule set typed in Text view shows as sentences; editing a trigger value, adding an `if` / `else` and a second command, adding and deleting a rule, then Save gives the expected text (`Rule<n>` in the console); a rule that fits no sentence stays text
 - [x] v0.2 (10 November 2026): Rules screen: the three rule sets show the text of `Rule1` to `Rule3`; saving a rule of more than 600 characters (POST body) reads back identical when typed on several lines (stored on one line, shown one block per line; otherwise the old text is put back and an error is shown); "Previous copy" then "Restore" brings the old text back
 - [x] v0.2: enabling/disabling, "once only" and "stop on error" act on the real rule set; the Berry rules list matches `Br print(tasmota._rules)`
 - [x] v0.2: the light interface (GitHub blocked) shows the Rules tab with enable/disable and restore, without the editor (removed on 11 November 2026: rules are in the full interface only)
@@ -764,6 +894,12 @@ Results of 6 and 9 November 2026 (gateway with the Tuya driver). `[x]` passed, `
 - [x] v0.1 (12 November 2026, `.tapp` installed again, light interface changed): a Tuya device whose name has a comma (Wi-Fi or gateway, listed by `TuyaConfig` with its `id`) switches from its card in both interfaces (`TuyaSend <id>,<dp>,toggle` in the log) and appears in the rule pickers under its name; a sub-device of a gateway with a comma shows its readings without a control (verified by Guillaume on the gateway, 12 November 2026)
 - [x] v0.1 (12 November 2026, test build): a `light3` card of the full interface (test build, no `.tapp` to install again for this, except for the 1-100 % brightness of the light interface) shows the tabs White / Colour (not the light interface); the selected tab follows the mode set from the Tuya app; the hue wheel, saturation and brightness sliders change the lamp and the card follows the state sent back; in White the brightness slider matches the Tuya app's; a lamp without `dp_ct` shows no colour temperature; the same card for a `light2` (`Entrée-Porche`): open arc dial for the colour temperature and brightness, 1 % to 100 %; a value just set stays on screen until the device reports it (no new / old / new flicker); the options are hidden while the lamp is off or disconnected and come back when it is on (verified by Guillaume on the gateway, 12 November 2026)
 - [ ] v0.1: check that `TuyaConfig` through the interface does not make the driver refuse (32 KB threshold)
+- [ ] v0.2, Zigbee details sheet (22 November 2026, test build): **Details** on the Interrupteur Entrée card: IEEE address, `SNZB-01P`, eWeLink, endpoint 1, end device; battery 100 %, LQI, last message; `Power` row used by your rule (`Rule<n> (déclencheur)`), no value until the button is pressed, then *event* with the time; the rule set listed under the rules that name it; same on a lamp (router, `Power` and `Dimmer` *gateway*)
+- [ ] v0.2, automations (23 November 2026, test build, **`.tapp` installed again**, `Restart 1`): Rules → **Automatisations** → new: *When* Interrupteur Entrée · Power = 2, *Then* a Récepteur radio switch on, a delay of 300 s with *restart*, the same switch off; saved: the boot log shows `TFL: automations started (2 rules)`; with the interface **closed**, a press switches it on, it goes off 5 minutes after the **last** press; `Restart 1`: still working; a Tuya DP as trigger (a pergola switched from the Smart Life app); a condition (all/any) that is not met: nothing happens; switch it off, **Previous version**; `Heap` at rest with and without automations
+- [ ] v0.2, Zigbee card sliders (23 November 2026, test build): a dimmable Zigbee lamp's card shows **Intensité** (and **Température de couleur** if it has `CT`) at its current level; moving it changes the lamp, and the lamp's report keeps the slider there
+- [ ] v0.2, pickers from the catalogue (23 November 2026, test build; Guillaume: the Récepteur radio's DPs and the clamp left out of the command lists, its card still showing its readings, **checked**; Zigbee `Dimmer` value **KO**, being looked into): in a new rule, the command list of Récepteur radio offers `switch_2 (switch) · allumer`..., `countdown_1 … (0-86399)`, `relay_status = memory`; Pince offers none of its readings; a Zigbee lamp offers `Dimmer … (0-254)`: picked in the free form, the text opens with 127 to change; in the guided mode a field asks for the value; the saved rule works
+- [x] v0.2, Tuya product (22 November 2026, checked on the gateway by Guillaume, test build, **`.tapp` installed again**, `Restart 1`): Récepteur radio's sheet shows *Quad switch* first (probable) before any scan, then **Identify**: its product id appears after about 10 s, the quad switch stays first; Entrée-Porche: *CCT lightbulb* (probable, same product id); the **Catalogue** column names the DPs (`light · brightness · integer 10-1000`...); the link opens the tuya-local file; `Heap` during the scan
+- [ ] v0.2, Tuya details sheet (22 November 2026, test build): **Details** on the Pergola 1 card: id, IP, protocol 3.4, `keep` 21, 22, 24; 11 DPs with their codes; 20, 21, 22, 24 marked *Matter · Pergola 1* (*hors Matter*); 20, 21, 22, 24, 34 *gateway*; switching the light from the Tuya app shows the DPs it sends as *event* with the time; no key anywhere; readable on a phone (one block per DP)
 - [x] v0.2, Tuya configuration device by device (18 November 2026, firmware of the same day flashed, `.tapp` installed again): the Tuya cards show their controls (dimmer, colour, speed...), sub-devices of the Tuya gateway included; the gateway's log shows `TuyaConfig <name>` commands and no bare `TuyaConfig`; with less than 30 KB free the controls are still there (no "not enough memory" note)
 - [x] v0.2, robustness (18 November 2026, bugs T2 to T4, `.tapp` installed again; checked by Guillaume the same day: 67 KB free at rest, 54 KB with the full interface open, 13 KB of the 15 KB budget): the interface opens as before and `Status 4` heap, after `Br tasmota.gc()`, at rest and with an interface open is unchanged or lower; the device list is complete (same count as `ZbStatus1`); with an interface open on a phone, turn its Wi-Fi off for 5 minutes while devices send events: the heap does not fall (the stream is closed once 6 KB are waiting), and the page follows again once back; Refresh does not run `TuyaConfig` again (log level 3)
 - [x] v0.2, gateway restart with a page open (18 November 2026, bug T1, `.tapp` installed again): open `/tf` (full and light interface), use it a few minutes so that events come in, then `Restart 1` from Tasmota's console; the badge goes to "reconnecting…", then back to "live"; right after, a Zigbee button press and a Tuya change (button, Smart Life) show up on the cards (and in the Events tab of the full interface) within 2 s, without reloading the page
