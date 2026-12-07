@@ -88,10 +88,12 @@ end
 var t = global.tasmota
 def sent_since(k) return t.sent[k ..] end
 
-# registrations: a1 by address and name, a2 a Tuya DP and a Tasmota trigger, a4 a connection; a3 disabled
+# registrations: a1 by address and name, a2 a Tuya DP and a Tasmota trigger, a4 a connection; a3 disabled;
+# a5 a press with an else branch, a6 a Zigbee device announcing itself
 var pats = []
 for r: t.rules    pats.push(r[0])    end
-check("rules registered", pats, ["ZbReceived#0x922D#Power", "ZbReceived#Interrupteur Entrée#Power", "Tuya", "Power1#State=1", "TuyaConnected"])
+check("rules registered", pats, ["ZbReceived#0x922D#Power", "ZbReceived#Interrupteur Entrée#Power", "Tuya", "Power1#State=1", "TuyaConnected",
+  "ZbReceived#0x1A2B#Click", "ZbReceived#Bouton salon#Click", "ZbState#ShortAddr=0x3C4D"])
 var ids = {}
 for r: t.rules    ids[r[2]] = true    end
 check("one id per rule", size(ids), size(t.rules))
@@ -136,6 +138,32 @@ t.advance(2000)
 var toggles = 0
 for c: sent_since(k)    if c == "Power2 toggle"    toggles += 1    end    end
 check("unknown DP, the other condition holds, delays add up", toggles, 2)
+
+# a5: pressed twice (Click double): the lamp on, off; else on. Other presses do nothing
+t.answers["ZbStatus3 0x3C4D"] = {"ZbStatus3": [{"Device": "0x3C4D", "Power": 1, "Dimmer": 150}]}
+k = size(t.sent)
+t.fire("ZbReceived#0x1A2B#Click", "single")
+check("other press ignored", sent_since(k), [])
+t.fire("ZbReceived#0x1A2B#Click", "double")
+check("lamp on: the then branch only", sent_since(k), ["ZbStatus3 0x3C4D", 'ZbSend {"device":"0x3C4D","send":{"Power":"Off"}}', "TuyaSend Pergola 1,20,false"])
+t.answers["ZbStatus3 0x3C4D"] = {"ZbStatus3": [{"Device": "0x3C4D", "Power": 0, "Dimmer": 150}]}
+k = size(t.sent)
+t.fire("ZbReceived#Bouton salon#Click", "double")
+check("lamp off: the else branch only", sent_since(k), ["ZbStatus3 0x3C4D", 'ZbSend {"device":"0x3C4D","send":{"Power":"On"}}', "TuyaSend Pergola 1,20,true"])
+t.answers.remove("ZbStatus3 0x3C4D")
+k = size(t.sent)
+t.fire("ZbReceived#0x1A2B#Click", "double")
+check("state not readable: the else branch", sent_since(k), ["ZbStatus3 0x3C4D", 'ZbSend {"device":"0x3C4D","send":{"Power":"On"}}', "TuyaSend Pergola 1,20,true"])
+
+# a6: a Zigbee device announces itself (ZbState#ShortAddr): off only if it is on
+t.answers["ZbStatus3 0x3C4D"] = {"ZbStatus3": [{"Device": "0x3C4D", "Power": 1}]}
+k = size(t.sent)
+t.fire("ZbState#ShortAddr=0x3C4D", {"Status": 30, "ShortAddr": "0x3C4D"})
+check("Zigbee device back and on: off", sent_since(k), ["ZbStatus3 0x3C4D", 'ZbSend {"device":"0x3C4D","send":{"Power":"Off"}}'])
+t.answers["ZbStatus3 0x3C4D"] = {"ZbStatus3": [{"Device": "0x3C4D", "Power": 0}]}
+k = size(t.sent)
+t.fire("ZbState#ShortAddr=0x3C4D", {"Status": 30, "ShortAddr": "0x3C4D"})
+check("Zigbee device back and off: nothing", sent_since(k), ["ZbStatus3 0x3C4D"])
 
 # comparisons
 check("cmp bool and word", a.cmp(true, "=", "on"), true)

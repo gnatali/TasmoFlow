@@ -467,6 +467,8 @@ def update_route(path, q, body):
 def simulator():
     while True:
         time.sleep(2)
+        if STATE.get("quiet"):       # test hook /__test/quiet: no random events, only the ones a test sends
+            continue
         r = random.random()
         if r < 0.4:
             t = round(21 + random.uniform(-1, 1), 1)
@@ -566,6 +568,16 @@ class Api(BaseHTTPRequestHandler):
                     for f in feeds:
                         f["stop"] = True
                     feeds.clear()
+            self.json(200, {"ok": True})
+            return
+        if self.path.startswith("/__test/zbevent"):      # test hook: ?addr=&attr=&value=, a Zigbee device sends one attribute
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            push_event(q["addr"], {q["attr"]: q["value"]})
+            self.json(200, {"ok": True})
+            return
+        if self.path.startswith("/__test/quiet"):        # test hook: ?on=1 stops the random events, ?on=0 starts them again
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            STATE["quiet"] = q.get("on") == "1"
             self.json(200, {"ok": True})
             return
         if self.path.startswith("/__test/tuyaconn"):     # test hook: ?name=&on=0|1, a Tuya device lost or back

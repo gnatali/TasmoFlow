@@ -3,9 +3,9 @@
 // condition, as pickers, and each piece in plain language. Format and generator: auto_gen.js.
 //
 // A picker item's value is a key: 'zb|<addr>|<attr>', 'tuya|<device>|<dp>', 'tconn|<device>|1' (or
-// 0 for disconnected), 'rule|<Tasmota trigger>'. Zigbee and Tuya are offered the same way: every
-// attribute or DP the device has (its state, what was seen, the rules, the import's codes, the
-// catalogue), read-only ones included (a trigger reads them).
+// 0 for disconnected), 'zconn|<addr>|1' (a Zigbee device announcing itself), 'rule|<Tasmota trigger>'.
+// Zigbee and Tuya are offered the same way: every attribute or DP the device has (its state, what was
+// seen, the rules, the import's codes, the catalogue), read-only ones included (a trigger reads them).
 import { sorted, shown, zbTriggerAttrs, seenAttrs } from './rules_devices.js';
 import { sheetRows } from './sheet_model.js';
 
@@ -21,6 +21,10 @@ export function fromKey(key, op, value, devices) {
   }
   if (k === 'tuya') return { src: 'tuya', dev: a, dp: b, ...cmp };
   if (k === 'tconn') return { src: 'tuyaconn', dev: a, on: b === '1' };
+  if (k === 'zconn') {
+    const d = (devices || {})[a];
+    return { src: 'zigbeeconn', addr: a, name: d && d.name ? d.name : '' };
+  }
   if (k === 'rule') return { src: 'rule', pat: String(key).slice(5) + (op ? op + (value == null ? '' : value) : '') };
   return null;
 }
@@ -40,6 +44,7 @@ export function keyOf(t) {
   if (t.src === 'zigbee') return ['zb', t.addr, t.attr].join(SEP);
   if (t.src === 'tuya') return ['tuya', t.dev, t.dp].join(SEP);
   if (t.src === 'tuyaconn') return ['tconn', t.dev, t.on ? '1' : '0'].join(SEP);
+  if (t.src === 'zigbeeconn') return ['zconn', t.addr, '1'].join(SEP);
   if (t.src === 'rule') { const k = splitRule(t.pat).subject; return k ? 'rule' + SEP + k : ''; }
   return '';
 }
@@ -63,7 +68,9 @@ export function autoGroups(s, labels, events, withEvents) {
   if (withEvents) groups.push({ group: labels.gateway, items: events.map(e => ({ label: e, value: 'rule' + SEP + e })) });
   const seen = seenAttrs(s.devices, s.events, s.rules);
   for (const d of sorted(s.devices)) {
-    groups.push({ group: 'Zigbee · ' + shown(d), items: zbTriggerAttrs(d, seen).map(a => ({ label: a, value: ['zb', d.addr, a].join(SEP) })) });
+    const items = zbTriggerAttrs(d, seen).map(a => ({ label: a, value: ['zb', d.addr, a].join(SEP) }));
+    if (withEvents) items.push({ label: labels.connected, value: ['zconn', d.addr, '1'].join(SEP) });
+    groups.push({ group: 'Zigbee · ' + shown(d), items });
   }
   const tuya = s.tuya;
   if (tuya && tuya.state === 'running') {
@@ -92,6 +99,10 @@ export function describe(t, s, labels) {
     return t.dev + ' · ' + (code || 'DP ' + t.dp) + cmp;
   }
   if (t.src === 'tuyaconn') return t.dev + ' · ' + (t.on ? labels.connected : labels.disconnected);
+  if (t.src === 'zigbeeconn') {
+    const d = ((s && s.devices) || {})[t.addr];
+    return (d ? shown(d) : t.name || t.addr) + ' · ' + labels.connected;
+  }
   return t.pat || '…';
 }
 
@@ -106,3 +117,6 @@ export function duration(sec) {
 
 // a new automation, empty
 export const blankAuto = id => ({ id, name: '', on: true, when: [{ src: 'rule', pat: '' }], cond: null, then: [{ cmd: '' }] });
+
+// a trigger with no comparison to make (a device connecting)
+export const isConn = t => !!t && (t.src === 'tuyaconn' || t.src === 'zigbeeconn');

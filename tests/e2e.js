@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // End-to-end tests: /tf loader and interface, against tools/mock_gateway.py.
-// Usage: node tests/e2e.js [screenshot folder]   (builds the interface and the .tapp first)
+// Usage: node tests/e2e.js [screenshot folder]   (builds the interface and the .tapp first; ONLY=<text> runs the tests whose name has it)
 const { chromium } = require('playwright');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
@@ -85,6 +85,7 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
   };
 
   async function test(name, fn) {
+    if (process.env.ONLY && !name.includes(process.env.ONLY)) return;     // ONLY=simple mode: run one test (it still needs the others' state: automations)
     const ctx = await browser.newContext(ctxOpts);
     await ctx.route(PAGES + 'catalogue/**', serveCatalogue);
     const page = await ctx.newPage();
@@ -412,6 +413,7 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await p.getByText('Aucune automatisation enregistrée.').waitFor({ timeout: 4000 });
     await p.getByRole('button', { name: /Nouvelle automatisation/ }).click();
     const dlg = p.getByRole('dialog');
+    await dlg.getByRole('button', { name: 'Mode avancé' }).click();       // a new automation opens in the simple mode
     await dlg.getByLabel('Nom', { exact: true }).fill('Entrée');
     await choose(dlg, 'Quand', 'Click');                                   // the button's attribute (Zigbee · Bouton salon)
     await dlg.getByLabel('Comparaison Quand').selectOption('=');
@@ -444,6 +446,94 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
     await p.getByRole('button', { name: 'Version précédente' }).click();
     await p.getByText(/1 automatisation\(s\) active\(s\)/).waitFor({ timeout: 4000 });
     if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'automations.png'), fullPage: true });
+  });
+  await test('automations, simple mode: the three rules asked for, by lists only (a press taught by pressing), read back, moved to advanced and back', async p => {
+    const get = async () => (await (await fetch('http://localhost:8384/api/automations?t=0123456789abcdef0123456789abcdef')).json());
+    const send = q => fetch('http://localhost:8384/__test/' + q);
+    await send('quiet?on=1');                                                // only the events this test sends
+    try {
+      await openFull(p);
+      await p.getByRole('button', { name: 'Règles' }).click();
+      await p.getByRole('button', { name: /^Automatisations/ }).click();
+      const base = (await get()).autos.length;
+      const dlg = p.getByRole('dialog');
+      const save = async () => { await dlg.getByRole('button', { name: 'Enregistrer', exact: true }).click(); await dlg.waitFor({ state: 'detached', timeout: 6000 }); };
+      const pick = async (summary, ...names) => {                            // a list of devices to tick
+        await dlg.getByLabel(summary, { exact: true }).click();
+        for (const n of names) await dlg.getByRole('checkbox', { name: n, exact: true }).check();
+        await dlg.getByLabel(summary, { exact: true }).click();
+      };
+      const teach = async (what, attr, value) => {                           // the button is pressed while the interface listens
+        await dlg.getByRole('button', { name: 'Apprendre ' + what }).click();
+        await dlg.getByText(/À l.écoute/).waitFor();
+        await send('zbevent?addr=0x1A2B&attr=' + attr + '&value=' + value);
+        await dlg.getByText('appris : ' + attr + ' = ' + value).waitFor({ timeout: 6000 });
+      };
+      // rule 1: I press this button once, turn on these lights (a Zigbee lamp and a Tuya lamp)
+      await p.getByRole('button', { name: /Nouvelle automatisation/ }).click();
+      await dlg.getByLabel('Nom', { exact: true }).fill('Un appui');
+      if (!(await dlg.getByRole('button', { name: 'Enregistrer', exact: true }).isDisabled())) throw new Error('an empty rule can be saved');
+      await dlg.getByLabel('Appareil', { exact: true }).selectOption({ label: 'Bouton salon' });
+      await teach('est appuyé 1 fois', 'Click', 'single');
+      await pick('Alors Choisir les appareils 1', 'Lampe salon', 'Lampe bureau');
+      await dlg.getByText(/Quand Bouton salon est appuyé 1 fois, alors allumer Lampe salon, Lampe bureau/).waitFor();
+      if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'simple.png') });
+      await save();
+      // rule 2: this device reconnects and is on, turn it off (a Tuya device, and the same for a Zigbee lamp)
+      await p.getByRole('button', { name: /Nouvelle automatisation/ }).click();
+      await dlg.getByLabel('Nom', { exact: true }).fill('Retour');
+      await dlg.getByLabel('Appareil', { exact: true }).selectOption({ label: 'Lampe bureau' });
+      await dlg.getByRole('radio', { name: 'se reconnecte' }).check();
+      await dlg.getByRole('checkbox', { name: 'Si', exact: true }).check();
+      await dlg.getByLabel('Appareil 1', { exact: true }).selectOption({ label: 'Lampe bureau' });
+      await dlg.getByLabel('Alors Action 1').selectOption({ label: 'éteindre' });
+      await pick('Alors Choisir les appareils 1', 'Lampe bureau');
+      await dlg.getByText(/Quand Lampe bureau se reconnecte, si Lampe bureau est allumé, alors éteindre Lampe bureau/).waitFor();
+      await save();
+      // rule 3: I press twice, if this lamp is on turn these off, else turn these on
+      await p.getByRole('button', { name: /Nouvelle automatisation/ }).click();
+      await dlg.getByLabel('Nom', { exact: true }).fill('Double');
+      await dlg.getByLabel('Appareil', { exact: true }).selectOption({ label: 'Bouton salon' });
+      await dlg.getByRole('radio', { name: 'est appuyé 2 fois' }).check();
+      await teach('est appuyé 2 fois', 'Click', 'double');
+      await dlg.getByRole('checkbox', { name: 'Si', exact: true }).check();
+      await dlg.getByLabel('Appareil 1', { exact: true }).selectOption({ label: 'Lampe salon' });
+      await dlg.getByLabel('Alors Action 1').selectOption({ label: 'éteindre' });
+      await pick('Alors Choisir les appareils 1', 'Lampe salon', 'Lampe bureau');
+      await dlg.getByRole('button', { name: 'Ajouter un « sinon »' }).click();
+      if ((await dlg.getByLabel('Sinon Action 1').inputValue()) !== 'On') throw new Error('the else does the opposite by default');
+      await pick('Sinon Choisir les appareils 1', 'Lampe salon', 'Lampe bureau');
+      await dlg.getByText(/Quand Bouton salon est appuyé 2 fois, si Lampe salon est allumé, alors éteindre Lampe salon, Lampe bureau, sinon allumer Lampe salon, Lampe bureau/).waitFor();
+      await save();
+      await p.getByText(/automatisation\(s\) active\(s\)/).waitFor();
+      const a = (await get()).autos.slice(base);
+      const tupl = a.map(x => [x.name, x.when[0].src, x.when[0].attr || x.when[0].dev, x.when[0].value || '', !!x.cond, (x.else || []).length]);
+      if (JSON.stringify(tupl) !== JSON.stringify([['Un appui', 'zigbee', 'Click', 'single', false, 0], ['Retour', 'tuyaconn', 'Lampe bureau', '', true, 0], ['Double', 'zigbee', 'Click', 'double', true, 2]]))
+        throw new Error('stored: ' + JSON.stringify(tupl));
+      if (a[2].then[1].cmd !== 'TuyaSend Lampe bureau,20,false' || a[2].else[0].cmd !== 'ZbSend {"device":"0x3C4D","send":{"Power":"On"}}') throw new Error('commands: ' + JSON.stringify(a[2]));
+      // the tiles say it in plain language, with the else
+      const tile = p.locator('.tile', { hasText: 'Double' });
+      await tile.locator('.line.then').nth(1).getByText('allumer Lampe salon').waitFor();
+      await tile.getByText('Bouton salon · Click = double').waitFor();
+      // read back in the simple mode, then moved to the advanced editor and back: nothing changes
+      await tile.getByRole('button', { name: 'Modifier' }).click();
+      if (!(await dlg.getByRole('radio', { name: 'est appuyé 2 fois' }).isChecked())) throw new Error('not read back');
+      await dlg.getByRole('button', { name: 'Mode avancé' }).click();
+      await dlg.getByText('Berry généré (lecture seule)').click();
+      await dlg.locator('pre.code').getByText(/^\s+else$/m).waitFor();
+      await dlg.getByRole('button', { name: 'Mode simplifié' }).click();
+      if (!(await dlg.getByRole('radio', { name: 'est appuyé 2 fois' }).isChecked())) throw new Error('back in the simple mode');
+      await save();
+      if (JSON.stringify((await get()).autos.slice(base)) !== JSON.stringify(a)) throw new Error('changed by a round trip');
+      // an automation the simple mode cannot say (a delay) opens in the advanced editor, the button is off
+      await p.getByLabel('Active Entrée').waitFor();
+      await p.locator('.tile', { hasText: 'Entrée' }).first().getByRole('button', { name: 'Modifier' }).click();
+      await dlg.getByText('Berry généré (lecture seule)').waitFor();
+      if (!(await dlg.getByRole('button', { name: 'Mode simplifié' }).isDisabled())) throw new Error('simple mode offered for a delay');
+      await p.keyboard.press('Escape');
+    } finally {
+      await send('quiet?on=0');
+    }
   });
   await test('pickers: every writable Tuya DP from the catalogue, Zigbee Dimmer with a value (free and guided)', async p => {
     await openFull(p);
@@ -1133,6 +1223,20 @@ const jsBody = body => ({ body, contentType: 'application/javascript', headers: 
       const gover = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'mobile-guided.png') });
       results.push(['mobile 360 px: guided dialog inside the screen', !gover && gbox.x >= 0 && gbox.x + gbox.width <= 360]);
+      // the simple mode of the automations, with a condition and an else (the longest form), also fits
+      await p.keyboard.press('Escape');
+      await p.getByRole('button', { name: /^Automatisations/ }).click();
+      await p.getByRole('button', { name: /Nouvelle automatisation/ }).click();
+      const sm = p.getByRole('dialog');
+      await sm.getByLabel('Appareil', { exact: true }).selectOption({ label: 'Bouton salon' });
+      await sm.getByRole('checkbox', { name: 'Si', exact: true }).check();
+      await sm.getByLabel('Appareil 1', { exact: true }).selectOption({ label: 'Lampe salon' });
+      await sm.getByRole('button', { name: 'Ajouter un « sinon »' }).click();
+      const sbox = await sm.boundingBox();
+      const sover = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      const inner = await sm.evaluate(d => d.scrollWidth > d.clientWidth);
+      if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'mobile-simple.png') });
+      results.push(['mobile 360 px: simple mode dialog inside the screen', !sover && !inner && sbox.x >= 0 && sbox.x + sbox.width <= 360]);
     } catch (e) { results.push(['mobile 360 px: rules tiles and dialog inside the screen', false, e.message.split('\n')[0]]); }
     await ctx.close();
   }

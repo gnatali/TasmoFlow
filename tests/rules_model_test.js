@@ -8,7 +8,7 @@ const esbuild = require('esbuild');
 const SRC = path.join(__dirname, '..', 'app', 'src');
 // the modules are plain ES modules: bundle them to CommonJS for Node
 const out = esbuild.buildSync({
-  stdin: { contents: "export * from './rules_model.js'; export * from './rules_lint.js'; export * from './rules_devices.js'; export * from './rules_conflicts.js'; export * from './rules_guided_model.js'; export * from './tuya_model.js'; export * from './tuya_colour.js'; export * from './rename_model.js'; export * from './sheet_model.js'; export * from './auto_gen.js'; export * from './auto_model.js';", resolveDir: SRC },
+  stdin: { contents: "export * from './rules_model.js'; export * from './rules_lint.js'; export * from './rules_devices.js'; export * from './rules_conflicts.js'; export * from './rules_guided_model.js'; export * from './tuya_model.js'; export * from './tuya_colour.js'; export * from './rename_model.js'; export * from './sheet_model.js'; export * from './auto_gen.js'; export * from './auto_model.js'; export * from './simple_model.js';", resolveDir: SRC },
   loader: { '.css': 'text' }, define: { __BUILD__: '""' },
   bundle: true, format: 'cjs', write: false, logLevel: 'silent'
 }).outputFiles[0].text;
@@ -19,7 +19,7 @@ globalThis.document = { documentElement: {} };
 globalThis.window = { addEventListener() {} };      // rules.js (reached through tuya.js, rename.js) listens for beforeunload
 const m = { exports: {} };
 new Function('module', 'exports', out)(m, m.exports);
-const { renameRefs, nameError, controlsFor, sendName, lightControls, arcValue, parseColour, formatColour, colourToRgb, findConflicts, commandInfo, zbKey, zbTriggers, zbActions, tuyaActions, describeSubject, describeCommand, usableKey, tuyaTriggers, describeTrigger, describeConnection, keyMismatch, seenAttrs, zbTriggerAttrs, triggersOf, flatRule, guidedDevices, seenValues, triggerOptions, learn, guidedBlock, parseRuleSet, serializeRuleSet, parseBlock, serializeBlock, edited, newBlock, parseCommands, writeCommands, lintRule, splitBlocks, sheetRows, showValue, identity, parentOf, zbIdentity, zbProduct, zbLink, zbRows, ruleRefs, matchProducts, confidence, catalogueText, tuyaDps, ZB_SET, zbControls, generate, autoErrors, q, newId, fromKey, keyOf, splitRule, cmpOf, autoGroups, describe, duration, blankAuto } = m.exports;
+const { renameRefs, nameError, controlsFor, sendName, lightControls, arcValue, parseColour, formatColour, colourToRgb, findConflicts, commandInfo, zbKey, zbTriggers, zbActions, tuyaActions, describeSubject, describeCommand, usableKey, tuyaTriggers, describeTrigger, describeConnection, keyMismatch, seenAttrs, zbTriggerAttrs, triggersOf, flatRule, guidedDevices, seenValues, triggerOptions, learn, guidedBlock, parseRuleSet, serializeRuleSet, parseBlock, serializeBlock, edited, newBlock, parseCommands, writeCommands, lintRule, splitBlocks, sheetRows, showValue, identity, parentOf, zbIdentity, zbProduct, zbLink, zbRows, ruleRefs, matchProducts, confidence, catalogueText, tuyaDps, ZB_SET, zbControls, generate, autoErrors, q, newId, fromKey, keyOf, splitRule, cmpOf, autoGroups, describe, duration, blankAuto, isConn, isButton, pickDevices, entities, entitiesOf, cmdFor, stateOf, pressTable, whenChoices, blankForm, problems, toAuto, toSimple, describeForm } = m.exports;
 
 let n = 0;
 const ok = (name, f) => { f(); n++; };
@@ -638,15 +638,154 @@ ok('automations screen: keys, pickers, plain language', () => {
   const lab = { gateway: 'Passerelle', connected: 'connecté', disconnected: 'déconnecté' };
   const g = autoGroups(s, lab, ['System#Boot'], true);
   assert.deepStrictEqual(g.map(x => x.group), ['Passerelle', 'Zigbee · Interrupteur Entrée', 'Tuya · Pergola 1']);
-  assert.deepStrictEqual(g[1].items.map(i => i.value), ['zb|0x922D|Power', 'zb|0x922D|BatteryPercentage']);    // a button: Power first
+  assert.deepStrictEqual(g[1].items.map(i => i.value), ['zb|0x922D|Power', 'zb|0x922D|BatteryPercentage', 'zconn|0x922D|1']);    // a button: Power first, then its return (a trigger only)
   assert.deepStrictEqual(g[2].items.map(i => i.label), ['switch_led (light)', 'DP 99 (timer)', 'connecté', 'déconnecté']);
   assert.deepStrictEqual(autoGroups(s, lab, ['System#Boot'], false).map(x => x.group), ['Zigbee · Interrupteur Entrée', 'Tuya · Pergola 1']);
+  assert.ok(!autoGroups(s, lab, ['System#Boot'], false)[0].items.some(i => i.value.startsWith('zconn')));        // not a state to read
+  // a Zigbee device coming back, like a Tuya one
+  const zc = fromKey('zconn|0x922D|1', '', '', dv);
+  assert.deepStrictEqual(zc, { src: 'zigbeeconn', addr: '0x922D', name: 'Interrupteur Entrée' });
+  assert.deepStrictEqual([keyOf(zc), isConn(zc), isConn({ src: 'tuyaconn' }), isConn(z), describe(zc, s, lab)], ['zconn|0x922D|1', true, true, false, 'Interrupteur Entrée · connecté']);
   assert.strictEqual(describe(z, s, lab), 'Interrupteur Entrée · Power = 2');
   assert.strictEqual(describe({ src: 'tuya', dev: 'Pergola 1', dp: '20', op: '=', value: 'true' }, s, lab), 'Pergola 1 · switch_led = true');
   assert.strictEqual(describe({ src: 'tuyaconn', dev: 'Pince', on: true }, s, lab), 'Pince · connecté');
   assert.deepStrictEqual([duration(300), duration(90), duration(3725), duration(0)], ['5 min', '1 min 30 s', '1 h 2 min 5 s', '0 s']);
   assert.deepStrictEqual(autoErrors(blankAuto('a1')), ['au_noTrigger', 'au_noAction']);
   assert.deepStrictEqual(autoErrors({ when: [z], cond: { mode: 'all', items: [{ src: 'rule', pat: '' }, { src: 'tuya', dev: 'P', dp: '1' }] }, then: [{ cmd: 'x' }] }), ['au_noState', 'au_stateOp']);
+});
+
+// ---- simple mode of the automations (simple_model.js): the three rules asked for, written and read back
+const sdv = {
+  '0x922D': { addr: '0x922D', name: 'Interrupteur Entrée', model: 'SNZB-01P', info: { BatteryPercentage: 100 }, attrs: { BatteryPercentage: 100 } },
+  '0x1A2B': { addr: '0x1A2B', name: 'Bouton salon', model: 'WXKG01LM', info: { BatteryPercentage: 87 }, attrs: { BatteryPercentage: 87 } },
+  '0x3C4D': { addr: '0x3C4D', name: 'Lampe salon', model: 'TRADFRI bulb E27', info: { Power: 1, Dimmer: 200 }, attrs: { Power: 1, Dimmer: 200 } },
+  '0x5E6F': { addr: '0x5E6F', name: 'Capteur bureau', model: 'TS0201', info: { Temperature: 21, BatteryPercentage: 50 }, attrs: { Temperature: 21, BatteryPercentage: 50 } }
+};
+const sy = { devices: sdv, events: [], rules: null, products: null,
+  tuya: { state: 'running', nodes: { 'Pergola 1': { dps: { 20: false } }, Pince: { dps: { 1: true } }, 'Salon, TV': { dps: { 1: false } } },
+    conf: { 'Pergola 1': { id: 'p1', codes: { switch_led: 20 }, matter: [{ ep: 'Pergola', type: 'light0', dp: 20 }] }, Pince: { codes: { switch_1: 1 } },
+      'Salon, TV': { id: '0000stv', matter: [{ ep: 'TV', type: 'relay', dp: 1 }] } } } };
+const PERG = 'tuya|Pergola 1|20';
+const LAMP = 'zb|0x3C4D';
+const TWICE = { dev: 'zb|0x922D', choice: 'press:twice', attr: 'Power', value: '1', ent: '' };
+const row = (verb, ents) => ({ verb, ents });
+
+ok('simple mode: what is a button, what can be switched, the same for Zigbee and Tuya', () => {
+  assert.deepStrictEqual(['0x922D', '0x1A2B', '0x3C4D', '0x5E6F'].map(a => isButton(sdv[a])), [true, true, false, false]);
+  assert.deepStrictEqual(entities(sy).map(e => [e.id, e.label, e.to]), [[LAMP, 'Lampe salon', undefined], [PERG, 'Pergola 1', 'Pergola 1'],
+    ['tuya|Pince|1', 'Pince', 'Pince'], ['tuya|Salon, TV|1', 'Salon, TV', '0000stv']]);                      // a name with a comma goes by its id
+  assert.deepStrictEqual(pickDevices(sy).map(d => d.id), ['zb|0x1A2B', 'zb|0x5E6F', 'zb|0x922D', 'zb|0x3C4D', 'tuya|Pergola 1', 'tuya|Pince', 'tuya|Salon, TV']);
+  const [lamp, pergola] = entities(sy).filter(e => e.id === LAMP || e.id === PERG);
+  assert.strictEqual(cmdFor(lamp, 'Off'), 'ZbSend {"device":"0x3C4D","send":{"Power":"Off"}}');
+  assert.strictEqual(cmdFor(pergola, 'Toggle'), 'TuyaSend Pergola 1,20,toggle');
+  assert.deepStrictEqual([stateOf(lamp, true), stateOf(pergola, false)], [{ src: 'zigbee', addr: '0x3C4D', attr: 'Power', op: '=', value: '1' },
+    { src: 'tuya', dev: 'Pergola 1', dp: '20', op: '=', value: 'false' }]);
+  // two switches: named by the device and the switch
+  const two = { ...sy, tuya: { ...sy.tuya, nodes: { Ventilateur: { dps: { 20: true, 60: false } } },
+    conf: { Ventilateur: { matter: [{ ep: 'Lumière', type: 'light0', dp: 20 }, { ep: 'Ventilateur', type: 'fan', dp: 60 }] } } } };
+  assert.deepStrictEqual(entities(two).filter(e => e.kind === 'tuya').map(e => e.label), ['Ventilateur · Lumière', 'Ventilateur · Ventilateur']);
+});
+ok('simple mode: presses by model, by what was seen, taught by pressing', () => {
+  assert.deepStrictEqual(pressTable(sdv['0x922D'], sy), { once: ['Power', '2'], twice: ['Power', '1'], long: ['Power', '0'] });
+  assert.deepStrictEqual(pressTable(sdv['0x1A2B'], sy).once, ['', '']);                                       // unknown: to teach
+  const seenClick = { ...sy, events: [{ type: 'zigbee', seq: 3, device: '0x1A2B', attrs: { Click: 'single' } }] };
+  assert.deepStrictEqual(pressTable(sdv['0x1A2B'], seenClick), { once: ['Click', 'single'], twice: ['Click', 'double'], long: ['Click', 'long'] });
+  const dv = id => pickDevices(sy).find(d => d.id === id);
+  const ids = id => whenChoices(dv(id), sy).map(c => c.id);
+  assert.deepStrictEqual(ids('zb|0x922D'), ['press:once', 'press:twice', 'press:long', 'conn']);              // a button is pressed, not switched
+  assert.deepStrictEqual(ids('zb|0x3C4D'), ['on', 'off', 'conn']);
+  assert.deepStrictEqual(ids('zb|0x5E6F'), ['conn']);                                                          // a sensor: nothing to press or switch
+  assert.deepStrictEqual(ids('tuya|Pergola 1'), ['on', 'off', 'conn']);
+  assert.deepStrictEqual(whenChoices(dv('zb|0x1A2B'), sy, { 'press:twice': { attr: 'Action', value: 'double' } })[1], { id: 'press:twice', kind: 'press', press: 'twice', attr: 'Action', value: 'double' });
+  // teaching ignores the battery report a button sends by itself
+  const evs = [{ type: 'zigbee', seq: 6, device: '0x922D', attrs: { Power: 1 } }, { type: 'zigbee', seq: 5, device: '0x922D', attrs: { BatteryPercentage: 100 } }];
+  assert.strictEqual(learn(evs, 4, '0x922D').attr, 'BatteryPercentage');
+  assert.deepStrictEqual([learn(evs, 4, '0x922D', true).attr, learn(evs, 4, '0x922D', true).value], ['Power', '1']);
+});
+ok('simple mode, rule 1: press once, turn on these lights', () => {
+  const f = { ...blankForm(), name: 'Entrée', when: { dev: 'zb|0x922D', choice: 'press:once', attr: 'Power', value: '2', ent: '' }, then: [row('On', [LAMP, PERG])] };
+  assert.deepStrictEqual(problems(f, sy), []);
+  const a = toAuto(f, sy, { id: 'a1', on: true });
+  assert.deepStrictEqual(a, { id: 'a1', on: true, name: 'Entrée',
+    when: [{ src: 'zigbee', addr: '0x922D', name: 'Interrupteur Entrée', attr: 'Power', op: '=', value: '2' }], cond: null,
+    then: [{ cmd: 'ZbSend {"device":"0x3C4D","send":{"Power":"On"}}' }, { cmd: 'TuyaSend Pergola 1,20,true' }] });
+  assert.deepStrictEqual(autoErrors(a), []);
+  assert.ok(generate([a]).includes('a.zb(["0x922D", "Interrupteur Entrée"], "Power", def (v) if a.cmp(v, "=", "2") r1() end end)'));
+  assert.deepStrictEqual(toSimple(a, sy), { ...f, when: { ...f.when } });                                      // read back as it was written
+});
+ok('simple mode, rule 2: when it reconnects and is on, turn it off (Tuya and Zigbee alike)', () => {
+  const f = { ...blankForm(), name: 'Retour', when: { dev: 'tuya|Pince', choice: 'conn', attr: '', value: '', ent: '' },
+    cond: { mode: 'all', items: [{ ent: 'tuya|Pince|1', on: true }] }, then: [row('Off', ['tuya|Pince|1'])] };
+  assert.deepStrictEqual(problems(f, sy), []);
+  const a = toAuto(f, sy, { id: 'a2', on: true });
+  assert.deepStrictEqual([a.when, a.cond, a.then], [[{ src: 'tuyaconn', dev: 'Pince', on: true }],
+    { mode: 'all', items: [{ src: 'tuya', dev: 'Pince', dp: '1', op: '=', value: 'true' }] }, [{ cmd: 'TuyaSend Pince,1,false' }]]);
+  assert.ok(!('else' in a));
+  let b = generate([a]);
+  assert.ok(b.includes('a.tuyaconn("Pince", true') && b.includes('if !(a.cmp(a.tuyaget("Pince", "1"), "=", "true"))    return    end'));
+  assert.deepStrictEqual(toSimple(a, sy), f);
+  const z = toAuto({ ...f, when: { ...f.when, dev: LAMP }, cond: { mode: 'all', items: [{ ent: LAMP, on: true }] }, then: [row('Off', [LAMP])] }, sy, { id: 'a3', on: true });
+  assert.deepStrictEqual(z.when, [{ src: 'zigbeeconn', addr: '0x3C4D', name: 'Lampe salon' }]);                // by address, SetOption83 does not matter
+  b = generate([z]);
+  assert.ok(b.includes('a.on("ZbState#ShortAddr=0x3C4D", def (v) r1() end)') && b.includes('a.zbget("0x3C4D", "Power")'));
+  assert.deepStrictEqual(toSimple(z, sy).when, { dev: LAMP, choice: 'conn', attr: '', value: '', ent: '' });
+});
+ok('simple mode, rule 3: press twice, if this light is on turn these off, else turn these on', () => {
+  const f = { ...blankForm(), name: 'Double', when: TWICE, cond: { mode: 'all', items: [{ ent: LAMP, on: true }] },
+    then: [row('Off', [LAMP, PERG])], else: [row('On', [LAMP, PERG])] };
+  assert.deepStrictEqual(problems(f, sy), []);
+  const a = toAuto(f, sy, { id: 'a4', on: true });
+  assert.deepStrictEqual(a.else, [{ cmd: 'ZbSend {"device":"0x3C4D","send":{"Power":"On"}}' }, { cmd: 'TuyaSend Pergola 1,20,true' }]);
+  assert.deepStrictEqual(autoErrors(a), []);
+  const lines = generate([a]).split('\n');
+  const i = lines.findIndex(l => l === '    if a.cmp(a.zbget("0x3C4D", "Power"), "=", "1")');
+  assert.ok(i > 0, 'if');
+  assert.deepStrictEqual(lines.slice(i + 1, i + 8), ['      a.cmd("ZbSend {\\"device\\":\\"0x3C4D\\",\\"send\\":{\\"Power\\":\\"Off\\"}}")', '      a.cmd("TuyaSend Pergola 1,20,false")', '    else',
+    '      a.cmd("ZbSend {\\"device\\":\\"0x3C4D\\",\\"send\\":{\\"Power\\":\\"On\\"}}")', '      a.cmd("TuyaSend Pergola 1,20,true")', '    end', '  end']);
+  assert.ok(!lines.some(l => l.includes('return    end')));                                                  // with an else, nothing returns early
+  assert.deepStrictEqual(toSimple(a, sy), f);
+  // two conditions, any of them; two verbs in a branch
+  const g = toAuto({ ...f, cond: { mode: 'any', items: [{ ent: LAMP, on: true }, { ent: PERG, on: false }] }, then: [row('Off', [LAMP]), row('On', [PERG])] }, sy, { id: 'a5' });
+  assert.ok(generate([g]).includes('"=", "1") || a.cmp(a.tuyaget("Pergola 1", "20"), "=", "false")'));
+  assert.deepStrictEqual(toSimple(g, sy).then, [row('Off', [LAMP]), row('On', [PERG])]);
+  // a delay in the else branch has its own id
+  const d = { ...a, else: [{ cmd: 'Power1 on' }, { wait: 5, restart: true }, { cmd: 'Power1 off' }], then: [{ cmd: 'Power2 on' }, { wait: 5, restart: true }, { cmd: 'Power2 off' }] };
+  const bd = generate([d]);
+  assert.ok(bd.includes('"tfa_a4_1"') && bd.includes('"tfa_a4_e1"'));
+  assert.strictEqual(toSimple(d, sy), null);                                                                   // delays stay in the advanced editor
+});
+ok('simple mode: what it cannot say stays advanced, what is missing is named', () => {
+  const base = toAuto({ ...blankForm(), when: TWICE, then: [row('On', [LAMP])] }, sy, { id: 'a1', on: true });
+  assert.ok(toSimple(base, sy));
+  assert.strictEqual(toSimple({ ...base, when: [base.when[0], base.when[0]] }, sy), null);                    // two triggers
+  assert.strictEqual(toSimple({ ...base, when: [{ src: 'rule', pat: 'Power1#State=1' }] }, sy), null);
+  assert.strictEqual(toSimple({ ...base, when: [{ ...base.when[0], op: '' }] }, sy), null);                   // any value
+  assert.strictEqual(toSimple({ ...base, then: [{ cmd: 'Restart 1' }] }, sy), null);
+  assert.strictEqual(toSimple({ ...base, then: [{ cmd: 'ZbSend {"device":"0x3C4D","send":{"Dimmer":100}}' }] }, sy), null);
+  assert.strictEqual(toSimple({ ...base, then: [{ cmd: 'TuyaSend nobody,1,true' }] }, sy), null);             // a device that is not there
+  assert.strictEqual(toSimple({ ...base, cond: { mode: 'all', items: [{ src: 'zigbee', addr: '0x3C4D', attr: 'Dimmer', op: '>', value: '10' }] } }, sy), null);
+  assert.strictEqual(toSimple({ ...base, else: [{ cmd: 'ZbSend {"device":"0x3C4D","send":{"Power":"Off"}}' }] }, sy), null);   // an else with no condition
+  // a lamp's Power = 1 is "turns on", a button's Power = 1 is a press
+  assert.strictEqual(toSimple({ ...base, when: [{ src: 'zigbee', addr: '0x3C4D', name: 'Lampe salon', attr: 'Power', op: '=', value: '1' }] }, sy).when.choice, 'on');
+  assert.strictEqual(toSimple(base, sy).when.choice, 'press:twice');
+  assert.strictEqual(toSimple({ ...base, when: [{ ...base.when[0], value: '7' }] }, sy).when.choice, 'press:other');
+  assert.deepStrictEqual(problems(blankForm(), sy), ['sm_needDevice', 'sm_needThen']);
+  assert.deepStrictEqual(problems({ ...blankForm(), when: { ...TWICE, attr: '', value: '' }, then: [row('On', [LAMP])] }, sy), ['sm_needPress']);
+  assert.deepStrictEqual(problems({ ...blankForm(), when: TWICE, then: [row('On', [LAMP])], cond: { mode: 'all', items: [{ ent: '', on: true }] }, else: [row('Off', [])] }, sy),
+    ['sm_needCond', 'sm_needElse']);
+  // half filled: the advanced editor takes over with blanks, nothing invented
+  const half = toAuto(blankForm(), sy, { id: 'a9', on: true });
+  assert.deepStrictEqual([half.when, half.then, half.cond], [[{ src: 'rule', pat: '' }], [{ cmd: '' }], null]);
+  assert.deepStrictEqual(autoErrors({ when: [{ src: 'zigbeeconn', addr: 'Lampe' }], then: [{ cmd: 'x' }] }), ['au_noTrigger']);
+  assert.deepStrictEqual(autoErrors({ when: [{ src: 'rule', pat: 'X' }], then: [{ cmd: 'x' }], else: [{ cmd: 'y' }] }), ['au_elseNoCond']);
+  // without an else the Berry is what it always was
+  assert.ok(generate(require('./auto_sample.js').SAMPLE).includes('if !(a.cmp(a.zbget("0x3C4D", "Power"), "=", "0") && a.cmp(a.tuyaget("Pergola 1", "22"), ">", "500"))    return    end'));
+});
+ok('simple mode: the form in words', () => {
+  const f = { ...blankForm(), when: TWICE, cond: { mode: 'any', items: [{ ent: LAMP, on: true }, { ent: PERG, on: false }] }, then: [row('Off', [LAMP, PERG])], else: [row('On', [LAMP])] };
+  assert.deepStrictEqual(describeForm(f, sy), { who: 'Interrupteur Entrée', what: { choice: 'press:twice', attr: 'Power', value: '1' }, mode: 'any',
+    conds: [{ label: 'Lampe salon', on: true }, { label: 'Pergola 1', on: false }], then: [{ verb: 'Off', names: ['Lampe salon', 'Pergola 1'] }], else: [{ verb: 'On', names: ['Lampe salon'] }] });
+  assert.strictEqual(describeForm({ ...f, cond: null }, sy).else, null);                                      // no condition: no else
 });
 
 console.log(`ok     rule model (${n} checks)`);

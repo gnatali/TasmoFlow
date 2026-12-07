@@ -26,6 +26,16 @@ module.exports.SAMPLE = [
   // a Tuya device coming back, any condition of two
   { id: 'a4', name: 'Retour', on: true, when: [{ src: 'tuyaconn', dev: 'Pince', on: true }],
     cond: { mode: 'any', items: [{ src: 'tuya', dev: 'Pince', dp: '1', op: '=', value: 'on' }, { src: 'zigbee', addr: '0x3C4D', attr: 'Dimmer', op: '>=', value: '100' }] },
-    then: [{ wait: 2, restart: false }, { cmd: 'Power2 toggle' }] }
+    then: [{ wait: 2, restart: false }, { cmd: 'Power2 toggle' }] },
+  // the simple mode's third rule: a button pressed twice, the lamp on: off, else on (an else branch)
+  { id: 'a5', name: 'Double appui', on: true,
+    when: [{ src: 'zigbee', addr: '0x1A2B', name: 'Bouton salon', attr: 'Click', op: '=', value: 'double' }],
+    cond: { mode: 'all', items: [{ src: 'zigbee', addr: '0x3C4D', attr: 'Power', op: '=', value: '1' }] },
+    then: [{ cmd: 'ZbSend {"device":"0x3C4D","send":{"Power":"Off"}}' }, { cmd: 'TuyaSend Pergola 1,20,false' }],
+    else: [{ cmd: 'ZbSend {"device":"0x3C4D","send":{"Power":"On"}}' }, { cmd: 'TuyaSend Pergola 1,20,true' }] },
+  // a Zigbee device announcing itself again, only if it is on
+  { id: 'a6', name: 'Retour lampe', on: true, when: [{ src: 'zigbeeconn', addr: '0x3C4D', name: 'Lampe salon' }],
+    cond: { mode: 'all', items: [{ src: 'zigbee', addr: '0x3C4D', attr: 'Power', op: '=', value: '1' }] },
+    then: [{ cmd: 'ZbSend {"device":"0x3C4D","send":{"Power":"Off"}}' }] }
 ];
 if (require.main === module) process.stdout.write(generate(module.exports.SAMPLE));

@@ -106,7 +106,7 @@ export function tuyaTriggers(tuya, labels) {
   return groups;
 }
 
-const zbSend = (addr, power) => 'ZbSend {"device":"' + addr + '","send":{"Power":"' + power + '"}}';
+export const zbSend = (addr, power) => 'ZbSend {"device":"' + addr + '","send":{"Power":"' + power + '"}}';
 const zbSet = (addr, attr, v) => 'ZbSend {"device":"' + addr + '","send":{"' + attr + '":' + v + '}}';
 
 // The Zigbee values a rule can set, with their range (Tasmota's ZbSend for lights, xdrv_23_zigbee_A_impl.ino

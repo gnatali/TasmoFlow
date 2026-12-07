@@ -13,7 +13,9 @@ import { describeCommand } from './rules_devices.js';
 import { loadProducts } from './catalogue.js';
 import { loadAutos, saveAutos, restoreAutos } from './auto.js';
 import { generate, autoErrors, newId, OPS } from './auto_gen.js';
-import { autoGroups, fromKey, keyOf, cmpOf, describe, duration, blankAuto } from './auto_model.js';
+import { autoGroups, fromKey, keyOf, cmpOf, describe, duration, blankAuto, isConn } from './auto_model.js';
+import { SimpleForm } from './simple_view.js';
+import { toSimple } from './simple_model.js';
 
 const labels = () => ({ gateway: t('rule_gwEvents'), ...conn() });
 const say = (x, s) => describe(x, s, conn());
@@ -24,7 +26,7 @@ function Pick({ label, item, set, remove, groups, s, connOk }) {
   const key = keyOf(item);
   const cmp = cmpOf(item);
   const put = (k, op, value) => set(fromKey(k, op, value, s.devices));
-  const plain = item && item.src === 'tuyaconn';
+  const plain = isConn(item);
   return html`<div class="trig"><div class="row tight">
       <${Choice} label=${label} value=${key} groups=${groups} placeholder=${t('rule_pickEvent')}
         friendly=${key ? say(fromKey(key, '', '', s.devices), s) : ''} onChange=${v => put(v, cmp.op, cmp.value)}/>
@@ -40,22 +42,23 @@ function Pick({ label, item, set, remove, groups, s, connOk }) {
 }
 
 // One step: a command (a picker of commands, or free text) or a delay
-function Step({ n, st, set, remove, acts, s }) {
+function Step({ n, st, set, remove, acts, s, label }) {
   const wait = st.wait != null;
+  const pre = label ? label + ' ' : '';
   return html`<div class="row tight cmdrow">
-    <select aria-label=${t('au_stepKind') + ' ' + n} value=${wait ? 'wait' : 'cmd'} onChange=${e => set(e.target.value === 'wait' ? { wait: 60, restart: true } : { cmd: '' })}>
+    <select aria-label=${pre + t('au_stepKind') + ' ' + n} value=${wait ? 'wait' : 'cmd'} onChange=${e => set(e.target.value === 'wait' ? { wait: 60, restart: true } : { cmd: '' })}>
       <option value="cmd">${t('au_cmd')}</option><option value="wait">${t('au_wait')}</option>
     </select>
-    ${wait ? html`<input type="number" min="0" step="1" value=${st.wait} aria-label=${t('au_seconds') + ' ' + n} size="6" onInput=${e => set({ ...st, wait: e.target.value === '' ? '' : +e.target.value })}/>
+    ${wait ? html`<input type="number" min="0" step="1" value=${st.wait} aria-label=${pre + t('au_seconds') + ' ' + n} size="6" onInput=${e => set({ ...st, wait: e.target.value === '' ? '' : +e.target.value })}/>
         <span class="q">${t('au_secondsShort') + ' (' + duration(st.wait) + ')'}</span>
         <label><input type="checkbox" checked=${!!st.restart} onChange=${e => set({ ...st, restart: e.target.checked })}/> ${t('au_restart')}</label>`
-      : html`<${Choice} label=${t('rule_then') + ' ' + n} value=${st.cmd || ''} groups=${acts} placeholder=${t('rule_pickAction')}
+      : html`<${Choice} label=${(label || t('rule_then')) + ' ' + n} value=${st.cmd || ''} groups=${acts} placeholder=${t('rule_pickAction')}
         friendly=${st.cmd ? sayCmd(st.cmd, s) : ''} onChange=${v => set({ cmd: v })}/>`}
-    ${remove ? html`<button class="b" aria-label=${t('rule_removeCmd') + ' ' + n} onClick=${remove}>×</button>` : null}
+    ${remove ? html`<button class="b" aria-label=${pre + t('rule_removeCmd') + ' ' + n} onClick=${remove}>×</button>` : null}
   </div>`;
 }
 
-function AutoForm({ a, s, onSave, onClose, busy, err }) {
+function AutoForm({ a, s, onSave, onSimple, onClose, busy, err }) {
   const [x, setX] = useState(a);
   const put = p => setX({ ...x, ...p });
   const trig = autoGroups(s, labels(), TRIGGERS, true);
@@ -66,6 +69,7 @@ function AutoForm({ a, s, onSave, onClose, busy, err }) {
   const errs = autoErrors(x);
   const code = generate([{ ...x, on: true }]);
   return html`<${Modal} title=${t('au_edit')} onClose=${onClose} foot=${html`
+      <button class="b" disabled=${!toSimple(x, s)} title=${t('au_toSimpleHint')} onClick=${() => onSimple(x)}>${t('au_toSimple')}</button>
       <button class="b primary" disabled=${busy || errs.length > 0} onClick=${() => onSave(x)}>${t('rule_save')}</button>`}>
     <div class="form">
       <label>${t('au_name')}<input class="grow" value=${x.name} aria-label=${t('au_name')} onInput=${e => put({ name: e.target.value })}/></label>
@@ -74,7 +78,7 @@ function AutoForm({ a, s, onSave, onClose, busy, err }) {
           set=${v => put({ when: when.map((y, k) => k === i ? v : y) })} remove=${when.length > 1 ? () => put({ when: when.filter((_, k) => k !== i) }) : null}/>`)}
         <button class="b" onClick=${() => put({ when: [...when, { src: 'rule', pat: '' }] })}>${t('rule_addTrigger')}</button>
       </fieldset>
-      <fieldset class="cmds"><legend><label><input type="checkbox" checked=${!!cond} onChange=${e => put({ cond: e.target.checked ? { mode: 'all', items: [{ src: 'rule', pat: '' }] } : null })}/> ${t('rule_if')}</label></legend>
+      <fieldset class="cmds"><legend><label><input type="checkbox" checked=${!!cond} onChange=${e => put(e.target.checked ? { cond: { mode: 'all', items: [{ src: 'rule', pat: '' }] } } : { cond: null, else: null })}/> ${t('rule_if')}</label></legend>
         ${cond ? html`<label>${t('au_mode')} <select aria-label=${t('au_mode')} value=${cond.mode} onChange=${e => put({ cond: { ...cond, mode: e.target.value } })}>
             <option value="all">${t('au_all')}</option><option value="any">${t('au_any')}</option></select></label>
           ${cond.items.map((it, i) => html`<${Pick} key=${i} label=${t('au_state') + ' ' + (i + 1)} item=${it} s=${s} groups=${states} connOk=${false}
@@ -89,6 +93,15 @@ function AutoForm({ a, s, onSave, onClose, busy, err }) {
         <div class="row tight"><button class="b" onClick=${() => put({ then: [...x.then, { cmd: '' }] })}>${t('rule_addCmd')}</button>
           <button class="b" onClick=${() => put({ then: [...x.then, { wait: 60, restart: true }] })}>${t('au_addWait')}</button></div>
       </fieldset>
+      ${cond ? (x.else
+        ? html`<fieldset class="cmds"><legend>${t('rule_else')}</legend>
+          ${x.else.map((st, i) => html`<${Step} key=${'e' + i} n=${i + 1} st=${st} s=${s} acts=${acts} label=${t('rule_else')}
+            set=${v => put({ else: x.else.map((y, k) => (k === i ? v : y)) })} remove=${() => put({ else: x.else.length > 1 ? x.else.filter((_, k) => k !== i) : null })}/>`)}
+          <div class="row tight"><button class="b" onClick=${() => put({ else: [...x.else, { cmd: '' }] })}>${t('rule_addCmd')}</button>
+            <button class="b" onClick=${() => put({ else: [...x.else, { wait: 60, restart: true }] })}>${t('au_addWait')}</button>
+            <button class="b" onClick=${() => put({ else: null })}>${t('au_removeElse')}</button></div>
+        </fieldset>`
+        : html`<div class="row tight"><button class="b" onClick=${() => put({ else: [{ cmd: '' }] })}>${t('au_addElse')}</button></div>`) : null}
       ${errs.map(e => html`<p class="q warn" role="status">⚠ ${t(e)}</p>`)}
       ${err ? html`<div class="msg bad" role="alert">${err}</div>` : null}
       <details><summary>${t('au_berry')}</summary><pre class="code">${code}</pre></details>
@@ -100,7 +113,8 @@ function AutoForm({ a, s, onSave, onClose, busy, err }) {
 function AutoTile({ a, s, onEdit, onToggle, onCopy, onDelete, busy }) {
   const Line = ({ k, cls, items, joint }) => html`<div class=${'line ' + cls}><b class="kw">${k}</b>
     <span>${items.length ? items.map((x, i) => html`${i && joint ? html`<span class="or">${joint}</span>` : null}<span class="chip" title=${x}>${x}</span>`) : '…'}</span></div>`;
-  const steps = a.then.map(st => (st.wait != null ? t('au_waitText').replace('{d}', duration(st.wait)) + (st.restart ? ' ' + t('au_restarted') : '') : sayCmd(st.cmd, s)));
+  const stepText = st => (st.wait != null ? t('au_waitText').replace('{d}', duration(st.wait)) + (st.restart ? ' ' + t('au_restarted') : '') : sayCmd(st.cmd, s));
+  const steps = a.then.map(stepText);
   const errs = autoErrors(a);
   return html`<div class=${'tile' + (a.on === false ? ' off' : '')}>
     <div class="row tight"><label><input type="checkbox" checked=${a.on !== false} disabled=${busy} aria-label=${t('au_enabled') + ' ' + (a.name || a.id)}
@@ -108,6 +122,7 @@ function AutoTile({ a, s, onEdit, onToggle, onCopy, onDelete, busy }) {
     <${Line} k=${t('rule_when')} cls="when" items=${a.when.map(x => say(x, s))} joint=${t('rule_or')}/>
     ${a.cond ? html`<${Line} k=${t('rule_if')} cls="if" items=${a.cond.items.map(x => say(x, s))} joint=${t(a.cond.mode === 'any' ? 'rule_or' : 'au_and')}/>` : null}
     <${Line} k=${t('rule_then')} cls="then" items=${steps}/>
+    ${a.else && a.else.length ? html`<${Line} k=${t('rule_else')} cls="then" items=${a.else.map(stepText)}/>` : null}
     ${errs.length ? html`<p class="q warn">⚠ ${errs.map(e => t(e)).join(' ')}</p>` : null}
     <div class="row tight">
       <button class="b" disabled=${busy} onClick=${onEdit}>${t('rule_editBlock')}</button>
@@ -121,6 +136,8 @@ export function AutoSection() {
   const s = S.get();
   const st = s.autos;
   const [edit, setEdit] = useState(null);                // the automation in the dialog
+  const [mode, setMode] = useState('simple');             // its editor: 'simple' (simple_view.js) or 'adv'
+  const [gen, setGen] = useState(0);                      // a new number restarts the dialog (the other editor takes over)
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { if (!st) loadAutos(); }, [s.gw]);
@@ -138,20 +155,23 @@ export function AutoSection() {
     setBusy(false);
   };
   const replace = (a, b) => list.map(x => (x.id === a.id ? b : x));
+  const open = (a, m) => { setErr(''); setMode(m); setGen(g => g + 1); setEdit(a); };
+  const onSave = x => save(list.some(y => y.id === x.id) ? replace(x, x) : [...list, x]);
   const on = list.filter(a => a.on !== false && !autoErrors(a).length).length;
   return html`<p class="q" role="status">${st.error ? t('au_notStarted') + ' ' + st.error : st.loaded ? t('au_running').replace('{n}', on) : t('au_none')}</p>
     ${err && !edit ? html`<div class="msg bad" role="alert">${err}</div>` : null}
     <div class="tiles">
-      ${list.map(a => html`<${AutoTile} key=${a.id} a=${a} s=${s} busy=${busy} onEdit=${() => { setErr(''); setEdit(a); }}
+      ${list.map(a => html`<${AutoTile} key=${a.id} a=${a} s=${s} busy=${busy} onEdit=${() => open(a, toSimple(a, s) ? 'simple' : 'adv')}
         onToggle=${v => save(replace(a, { ...a, on: v }))}
         onCopy=${() => save([...list, { ...a, id: newId(list), name: (a.name || a.id) + ' (2)' }])}
         onDelete=${() => { if (confirm(t('au_delete').replace('{n}', a.name || a.id))) save(list.filter(x => x.id !== a.id)); }}/>`)}
-      <button class="tile add" disabled=${busy} onClick=${() => { setErr(''); setEdit(blankAuto(newId(list))); }}>＋ ${t('au_new')}</button>
+      <button class="tile add" disabled=${busy} onClick=${() => open(blankAuto(newId(list)), 'simple')}>＋ ${t('au_new')}</button>
     </div>
     <div class="row tight">
       ${st.bak ? html`<button class="b" disabled=${busy} onClick=${async () => { if (!confirm(t('au_restoreAsk'))) return; setBusy(true); try { await restoreAutos(); } catch (e) { setErr(e.message); } setBusy(false); }}>${t('au_restore')}</button>` : null}
     </div>
     <p class="q">${t('au_help')}</p>
-    ${edit ? html`<${AutoForm} a=${edit} s=${s} busy=${busy} err=${err} onClose=${() => setEdit(null)}
-      onSave=${x => save(list.some(y => y.id === x.id) ? replace(x, x) : [...list, x])}/>` : null}`;
+    ${edit ? (mode === 'simple'
+      ? html`<${SimpleForm} key=${gen} a=${edit} s=${s} busy=${busy} err=${err} onClose=${() => setEdit(null)} onAdvanced=${x => open(x, 'adv')} onSave=${onSave}/>`
+      : html`<${AutoForm} key=${gen} a=${edit} s=${s} busy=${busy} err=${err} onClose=${() => setEdit(null)} onSimple=${x => open(x, 'simple')} onSave=${onSave}/>`) : null}`;
 }

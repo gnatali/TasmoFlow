@@ -878,6 +878,54 @@ passerelle, navigateur fermé.
   états Zigbee et Tuya), les étapes (commandes des sélecteurs de règles, délais en secondes avec
   *relancer*) et le Berry généré en lecture seule. Chaque changement est enregistré aussitôt (pas
   d'état non enregistré) ; la ligne d'état dit combien tournent.
+- **Mode simplifié** (7 décembre 2026 ; interface seulement, **aucune `.tapp` à réinstaller** : le
+  générateur tourne dans le navigateur et `tf_autolib.be` ne change pas). Demandé par Guillaume : l'éditeur
+  avancé oblige à connaître les noms et les valeurs des propriétés (le `Power = 2` d'un bouton, un
+  `Click = double`), et un *Si* était presque impossible à écrire. *Nouvelle automatisation* ouvre
+  maintenant un dialogue en phrases où tout se choisit dans une liste (`simple_view.js`, logique dans
+  `simple_model.js`, sans DOM, dans les tests unitaires) ; **Mode avancé** (pied du dialogue) ouvre
+  l'éditeur d'avant avec les mêmes choix, **Mode simplifié** revient quand l'automatisation s'y prête.
+  - *Quand* : un appareil, puis ce qui lui arrive : un bouton **est appuyé 1 fois, 2 fois ou
+    longuement**, un interrupteur **s'allume / s'éteint**, un appareil **se reconnecte**. *Si*
+    (facultatif) : un ou plusieurs appareils **sont allumés / éteints** (tous ou l'un). *Alors*, et *Sinon*
+    (proposé avec un *Si*) : des lignes **allumer / éteindre / basculer** et une liste à cocher
+    d'appareils. La phrase s'affiche au fil des choix ; un choix incomplet dit ce qui manque
+    (`problems()`).
+  - **Zigbee et Tuya pareil** (règle du projet) : ce qui peut être commuté est une *entité*
+    (`entities()`) : un appareil Zigbee avec `Power`, chaque interrupteur d'un appareil Tuya
+    (`controlsFor()`, `sendName()`) ; quelle que soit la famille, elle donne la même commande
+    (`ZbSend ... Power` / `TuyaSend nom,dp,true|false|toggle`), le même état (`Power = 1` / DP `true`) et
+    le même déclencheur. Un appareil Zigbee de modèle de bouton connu n'est pas une entité.
+  - **Appuis** : ce qu'envoie un bouton dépend du modèle et ne se devine pas. `pressTable()` le donne par
+    modèle (eWeLink SNZB-01 et SNZB-01P : commandes OnOff affichées `Power` 2 une fois, 1 deux fois, 0
+    longuement, **à confirmer sur le vrai bouton**) ou d'après `Click` = single / double / long quand
+    l'appareil a été vu l'envoyer ; sinon, et toujours, **Apprendre** écoute le flux d'événements comme le
+    mode guidé (`learn()`, avec `strict` : le rapport de batterie d'un bouton n'est pas un appui) et garde
+    ce que l'appui a envoyé (attribut et valeur) dans le déclencheur. Rien n'est retenu ailleurs. Un
+    appareil Tuya Wi-Fi n'a pas d'appui.
+  - **Sinon** (nouveau dans le format, `auto_gen.js`) : `else: [étapes]`, seulement avec une condition,
+    exécuté quand elle n'est pas vraie (un état illisible n'est pas vrai : le sinon part). Généré en
+    `if (conditions) ... else ... end` ; sans sinon le Berry est ce qu'il a toujours été
+    (`if !(...) return end`). Deux automatisations aux conditions opposées ne conviendraient pas : la
+    première change l'état que lit la seconde. Les délais du sinon ont leurs propres identifiants
+    (`tfa_<id>_e<i>`). L'éditeur avancé a le même bloc *Sinon*, et la tuile une ligne *Sinon*.
+  - **Un appareil Zigbee se reconnecte** (nouveau déclencheur `zigbeeconn`, proposé aussi dans l'éditeur
+    avancé) : la règle `ZbState#ShortAddr=<adresse>` (`a.on`), par adresse, `SetOption83` n'importe pas.
+    Seuls les appareils sur secteur s'annoncent de nouveau (voir *Appareil connecté* plus haut) ; un
+    appareil Tuya demande le `TuyaConnected` du firmware. **Une condition lue juste après une
+    reconnexion peut montrer l'état d'avant la coupure** (`ZbStatus3` garde le dernier rapport) : à
+    mesurer sur la passerelle ; si c'est faux, une attente de quelques secondes avant la condition sera
+    ajoutée.
+  - **Relecture** (`toSimple()`) : une automatisation ne s'ouvre en mode simplifié que si elle ne dit rien de
+    plus : un déclencheur (un appui, allumé / éteint, reconnexion), des conditions *est allumé / est éteint*
+    d'un appareil connu, des étapes allumer / éteindre / basculer d'un appareil connu, aucun délai. Tout le
+    reste s'ouvre dans l'éditeur avancé, qui le garde tel quel.
+  - **Tests** : `tests/rules_model_test.js` (les trois règles écrites et relues, les appuis, le Berry avec
+    son sinon, ce qui reste avancé), `tests/auto_sample.js` + `tests/tf_auto_test.be` (une branche sinon et
+    une reconnexion Zigbee sur le faux Tasmota ; Berry ne se compile pas dans l'environnement de
+    développement, la CI le fait), `tests/e2e.js` (les trois règles par le dialogue sur la passerelle
+    simulée, un appui appris par `/__test/zbevent`, relues, avancé et retour, 360 px ; `ONLY=<texte>` ne
+    lance que les tests dont le nom le contient).
 
 ## Renommer des appareils
 
@@ -958,6 +1006,7 @@ Résultats des 6 et 9 novembre 2026 (passerelle avec le pilote Tuya). `[x]` vali
 - [ ] v0.1 : vérifier que `TuyaConfig` via l'interface ne fait pas refuser le pilote (seuil de 32 Ko)
 - [ ] v0.2, fiche de détails Zigbee (22 novembre 2026, build de test) : **Détails** sur la carte Interrupteur Entrée : adresse IEEE, `SNZB-01P`, eWeLink, endpoint 1, terminal ; batterie 100 %, LQI, dernier message ; ligne `Power` utilisée par ta règle (`Rule<n> (déclencheur)`), sans valeur tant que le bouton n'est pas appuyé, puis *événement* avec l'heure ; le jeu de règles listé dans les règles qui le citent ; pareil sur une lampe (routeur, `Power` et `Dimmer` *passerelle*)
 - [ ] v0.2, automatisations (23 novembre 2026, build de test, **`.tapp` réinstallée**, `Restart 1`) : Règles → **Automatisations** → nouvelle : *Quand* Interrupteur Entrée · Power = 2, *Alors* un interrupteur du Récepteur radio allumé, un délai de 300 s avec *relancer*, le même éteint ; enregistrée : le journal de démarrage affiche `TFL: automations started (2 rules)` ; interface **fermée**, un appui l'allume, il s'éteint 5 minutes après le **dernier** appui ; `Restart 1` : fonctionne toujours ; un DP Tuya comme déclencheur (une pergola allumée depuis l'app Smart Life) ; une condition (toutes/l'une) non remplie : rien ne se passe ; la désactiver, **Version précédente** ; `Heap` au repos avec et sans automatisations
+- [ ] v0.2, mode simplifié des automatisations (7 décembre 2026, build de test, interface seulement : aucune `.tapp` à réinstaller) : Règles → **Automatisations** → **Nouvelle automatisation** ouvre le dialogue simplifié. (1) *Quand* Interrupteur Entrée *est appuyé 1 fois* : il affiche `Power = 2` (**vérifier la table du SNZB-01P : une fois, deux fois, longuement**, sinon **Apprendre** puis appuyer), *Alors* allumer deux lumières ; enregistré, un appui les allume interface fermée. (2) *Quand* un appareil Tuya ou Zigbee sur secteur *se reconnecte* (le couper puis le rétablir au mur), *Si* il *est allumé*, *Alors* l'éteindre (**l'état est-il le bon juste après la reconnexion ?**). (3) *Quand* le bouton *est appuyé 2 fois*, *Si* une lampe *est allumée*, *Alors* éteindre ces lumières, *Sinon* allumer ces lumières : deux appuis de suite alternent. Rouvrir chacune par **Modifier** (mode simplifié de nouveau), **Mode avancé** puis retour, la ligne *Sinon* sur la tuile ; une automatisation avec un délai s'ouvre en avancé et **Mode simplifié** est grisé
 - [ ] v0.2, curseurs des cartes Zigbee (23 novembre 2026, build de test) : la carte d'une lampe Zigbee à variateur montre **Intensité** (et **Température de couleur** si elle a `CT`) à son niveau actuel ; le déplacer change la lampe, et le rapport de la lampe garde le curseur à sa place
 - [ ] v0.2, sélecteurs d'après le catalogue (23 novembre 2026, build de test ; Guillaume : les DP du Récepteur radio et la pince absente des listes de commandes, sa carte affichant toujours ses mesures, **vérifiés** ; valeur du `Dimmer` Zigbee **KO**, en cours d'analyse) : dans une nouvelle règle, la liste des commandes du Récepteur radio propose `switch_2 (switch) · allumer`..., `countdown_1 … (0-86399)`, `relay_status = memory` ; la Pince ne propose aucune de ses mesures ; une lampe Zigbee propose `Dimmer … (0-254)` : choisi dans la forme libre, le texte s'ouvre avec 127 à changer ; en mode guidé un champ demande la valeur ; la règle enregistrée fonctionne
 - [x] v0.2, produit Tuya (22 novembre 2026, vérifié sur la passerelle par Guillaume, build de test, **`.tapp` réinstallée**, `Restart 1`) : la fiche du Récepteur radio montre *Quad switch* en premier (probable) avant toute découverte, puis **Identifier** : son identifiant produit apparaît après environ 10 s, le quad switch reste premier ; Entrée-Porche : *CCT lightbulb* (probable, même identifiant produit) ; la colonne **Catalogue** nomme les DP (`light · brightness · integer 10-1000`...) ; le lien ouvre le fichier tuya-local ; `Heap` pendant la découverte

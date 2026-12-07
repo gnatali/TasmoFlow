@@ -8,10 +8,14 @@
 //   { id, name, on,                                   on: false = kept, not generated
 //     when: [trigger, ...],                           any of them starts it
 //     cond: null | { mode: 'all' | 'any', items: [state, ...] },
-//     then: [step, ...] }
+//     then: [step, ...],                              run when the condition holds (or there is none)
+//     else: [step, ...] }                             optional, only with a condition: run when it does not
+//                                                     (an unreadable state does not hold)
 // trigger: { src: 'zigbee', addr, name, attr, op, value }   a Zigbee attribute (op '' = any value)
 //          { src: 'tuya', dev, dp, op, value }               a DP of a Tuya device
 //          { src: 'tuyaconn', dev, on }                     a Tuya device connecting (on) or not
+//          { src: 'zigbeeconn', addr, name }                a Zigbee device announcing itself (powered up
+//                                                           again, or joining: mains devices only)
 //          { src: 'rule', pat }                             any Tasmota trigger (`Power1#State=1`)
 // state:   { src: 'zigbee', addr, attr, op, value } | { src: 'tuya', dev, dp, op, value }
 // step:    { cmd }                                          a Tasmota command (Backlog included)
@@ -25,6 +29,7 @@ export const OPS = ['=', '!=', '<', '<=', '>', '>='];
 // a Berry string literal (UTF-8 kept as is)
 export const q = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r') + '"';
 
+const isAddr = a => /^0x[0-9a-f]{4}$/i.test(String(a || ''));
 const isNamed = t => t.name && t.name !== t.addr && !/^0x[0-9a-f]{4}$/i.test(t.name);
 
 // the Berry test of a comparison on value `v` (an expression), or null when any value goes
@@ -35,15 +40,16 @@ function stateExpr(s) {
   return test(v, s.op || '=', s.value);
 }
 
-// the steps from `k` on, as Berry lines (indented by `pad`)
-function steps(auto, list, k, pad) {
+// the steps from `k` on, as Berry lines (indented by `pad`); `tag` keeps the delay ids of the
+// else branch apart from those of the then branch
+function steps(auto, list, k, pad, tag) {
   const out = [];
   for (let i = k; i < list.length; i++) {
     const st = list[i];
     if (st.wait != null) {
       const ms = Math.max(0, Math.round(+st.wait * 1000)) || 0;
-      out.push(pad + 'a.later(' + q('tfa_' + auto.id + '_' + i) + ', ' + ms + ', def ()');
-      out.push(...steps(auto, list, i + 1, pad + '  '));
+      out.push(pad + 'a.later(' + q('tfa_' + auto.id + '_' + tag + i) + ', ' + ms + ', def ()');
+      out.push(...steps(auto, list, i + 1, pad + '  ', tag));
       out.push(pad + 'end, ' + (st.restart ? 'true' : 'false') + ')');
       return out;
     }
@@ -60,10 +66,14 @@ function trigger(t, run) {
     return 'a.zb([' + keys + '], ' + q(t.attr) + ', def (v) ' + call('v') + ' end)';
   }
   if (t.src === 'tuya') return 'a.tuya(' + q(t.dev) + ', ' + q(String(t.dp)) + ', def (v) ' + call('v') + ' end)';
+  if (t.src === 'zigbeeconn') return isAddr(t.addr) ? 'a.on(' + q('ZbState#ShortAddr=' + t.addr) + ', def (v) ' + run + '() end)' : null;
   if (t.src === 'tuyaconn') return 'a.tuyaconn(' + q(t.dev) + ', ' + (t.on ? 'true' : 'false') + ', def (v) ' + run + '() end)';
   if (t.src === 'rule' && t.pat && t.pat.trim()) return 'a.on(' + q(t.pat.trim()) + ', def (v) ' + run + '() end)';
   return null;
 }
+
+// an else branch that does something
+const hasElse = a => (a.else || []).some(s => s.wait != null || (s.cmd && s.cmd.trim()));
 
 // Problems that keep an automation from being generated: [text keys] (empty: fine)
 export function autoErrors(a) {
@@ -76,7 +86,8 @@ export function autoErrors(a) {
     else if (!s.op) errs.push('au_stateOp');
     else if (!OPS.includes(s.op)) errs.push('au_badOp');
   }
-  if ((a.then || []).some(s => s.wait != null && !(+s.wait >= 0))) errs.push('au_badWait');
+  if ((a.then || []).concat(a.else || []).some(s => s.wait != null && !(+s.wait >= 0))) errs.push('au_badWait');
+  if (hasElse(a) && !((a.cond && a.cond.items) || []).length) errs.push('au_elseNoCond');
   return [...new Set(errs)];
 }
 
@@ -91,8 +102,17 @@ export function generate(autos) {
     out.push('  # ' + String(a.name || a.id).replace(/[\r\n]/g, ' '));
     out.push('  var ' + run + ' = def ()');
     const conds = ((a.cond && a.cond.items) || []).map(stateExpr).filter(Boolean);
-    if (conds.length) out.push('    if !(' + conds.join(a.cond.mode === 'any' ? ' || ' : ' && ') + ')    return    end');
-    out.push(...steps(a, a.then || [], 0, '    '));
+    const holds = conds.join(a.cond && a.cond.mode === 'any' ? ' || ' : ' && ');
+    if (conds.length && hasElse(a)) {
+      out.push('    if ' + holds);
+      out.push(...steps(a, a.then || [], 0, '      ', ''));
+      out.push('    else');
+      out.push(...steps(a, a.else, 0, '      ', 'e'));
+      out.push('    end');
+    } else {
+      if (conds.length) out.push('    if !(' + holds + ')    return    end');
+      out.push(...steps(a, a.then || [], 0, '    ', ''));
+    }
     out.push('  end');
     for (const t of a.when || []) { const r = trigger(t, run); if (r) out.push('  ' + r); }
   }

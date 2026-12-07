@@ -47,11 +47,13 @@ export function triggerOptions(attr, values) {
 // The first message received after `base` (the sequence number when listening began) that shows what
 // the user just did: from `addr` if one is chosen, else from any device, readings sent by themselves
 // left out. Returns { seq, addr, name, attr, op, value } or null. `events` is newest first.
-export function learn(events, base, addr) {
+// `strict`: those readings are left out for a chosen device too (a button's battery report is not
+// a press).
+export function learn(events, base, addr, strict) {
   for (let i = (events || []).length - 1; i >= 0; i--) {
     const ev = events[i];
     if (ev.type !== 'zigbee' || ev.seq <= base || !ev.attrs || (addr && ev.device !== addr)) continue;
-    const attr = triggerAttrs(ev.attrs).find(a => addr || !PERIODIC.has(a));
+    const attr = triggerAttrs(ev.attrs).find(a => (addr && !strict) || !PERIODIC.has(a));
     if (!attr) continue;
     const v = scalar(ev.attrs[attr]);
     return { seq: ev.seq, addr: ev.device, name: ev.name, attr, op: v != null ? '=' : '', value: v != null ? v : '' };

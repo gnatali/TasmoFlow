@@ -818,6 +818,50 @@ Started on 23 November 2026 (Guillaume's choice), from the specification (F3.2 t
   included, and the Tuya connections), the condition (all or any; Zigbee and Tuya states), the steps
   (commands from the rule pickers, delays in seconds with *restart*) and the generated Berry read only.
   Each change is saved at once (no unsaved state); the state line says how many run.
+- **Simple mode** (7 December 2026; interface only, **no `.tapp` to install again**: the generator runs in
+  the browser and `tf_autolib.be` is unchanged). Asked for by Guillaume: the advanced editor needs the
+  names and values of properties (a button's `Power = 2`, a `Click = double`), and an *If* could hardly
+  be written. *New automation* now opens a dialog of sentences where everything is picked in a list
+  (`simple_view.js`, logic in `simple_model.js`, no DOM, in the unit tests); **Advanced mode** (footer)
+  opens the earlier editor with the same choices, **Simple mode** comes back when the automation fits.
+  - *When*: a device, then what happens to it: a button **is pressed once, twice or held**, a switch
+    **turns on / off**, a device **reconnects**. *If* (optional): one or more devices **are on / off**
+    (all or any). *Then*, and *Else* (offered with an *If*): rows of **turn on / turn off / toggle** and a
+    tick list of devices. The sentence is shown as the choices are made; an incomplete choice says what is
+    missing (`problems()`).
+  - **Zigbee and Tuya alike** (project rule): what can be switched is an *entity* (`entities()`): a
+    Zigbee device with `Power`, each switch of a Tuya device (`controlsFor()`, `sendName()`), whatever its
+    family gives the same command (`ZbSend ... Power` / `TuyaSend name,dp,true|false|toggle`), the same
+    state (`Power = 1` / DP `true`) and the same trigger. A Zigbee device that is a known button model is
+    not an entity.
+  - **Presses**: what a button sends differs by model and cannot be guessed. `pressTable()` gives it by
+    model (eWeLink SNZB-01 and SNZB-01P: OnOff commands shown as `Power` 2 once, 1 twice, 0 held, **to
+    confirm on the real button**) or from `Click` = single / double / long when the device was seen sending
+    it; else, and always, **Learn** listens to the event stream like the guided mode (`learn()`, with
+    `strict`: a button's battery report is not a press) and keeps what the press sent (attribute and
+    value) in the trigger. Nothing is remembered elsewhere. A Tuya Wi-Fi device has no press.
+  - **Else** (new in the format, `auto_gen.js`): `else: [steps]`, only with a condition, run when it does
+    not hold (an unreadable state does not hold, so the else runs). Generated as `if (conditions) ...
+    else ... end`; without an else the Berry is what it always was (`if !(...) return end`). Two
+    automations with opposite conditions would not do: the first changes the state the second reads.
+    The else branch's delays have their own ids (`tfa_<id>_e<i>`). The advanced editor has the same
+    *Else* block, and the tile an *Else* line.
+  - **Zigbee device reconnects** (new trigger `zigbeeconn`, offered in the advanced editor too): the rule
+    `ZbState#ShortAddr=<address>` (`a.on`), by address, `SetOption83` does not matter. Only mains
+    devices announce themselves again (see *Device connected* above); a Tuya device needs the firmware's
+    `TuyaConnected`. **A condition read right after a reconnection may show the state from before the cut**
+    (`ZbStatus3` keeps the last report): to measure on the gateway; if it is wrong, a wait of a few seconds
+    before the condition will be added.
+  - **Reading back** (`toSimple()`): an automation opens in the simple mode only if it says nothing more: one
+    trigger (a press, on / off, reconnect), conditions that are *is on / is off* of a known device,
+    steps that are on / off / toggle of a known device, no delay. Anything else opens in the advanced
+    editor, which keeps it as it is.
+  - **Tests**: `tests/rules_model_test.js` (the three rules written and read back, presses, the Berry with
+    its else, what stays advanced), `tests/auto_sample.js` + `tests/tf_auto_test.be` (an else branch and a
+    Zigbee reconnection on the fake Tasmota; Berry is not compiled in the development environment, CI
+    does), `tests/e2e.js` (the three rules through the dialog on the simulated gateway, a press taught
+    through `/__test/zbevent`, read back, advanced and back, 360 px; `ONLY=<text>` runs the tests whose
+    name has it).
 
 ## Renaming devices
 
@@ -896,6 +940,7 @@ Results of 6 and 9 November 2026 (gateway with the Tuya driver). `[x]` passed, `
 - [ ] v0.1: check that `TuyaConfig` through the interface does not make the driver refuse (32 KB threshold)
 - [ ] v0.2, Zigbee details sheet (22 November 2026, test build): **Details** on the Interrupteur Entrée card: IEEE address, `SNZB-01P`, eWeLink, endpoint 1, end device; battery 100 %, LQI, last message; `Power` row used by your rule (`Rule<n> (déclencheur)`), no value until the button is pressed, then *event* with the time; the rule set listed under the rules that name it; same on a lamp (router, `Power` and `Dimmer` *gateway*)
 - [ ] v0.2, automations (23 November 2026, test build, **`.tapp` installed again**, `Restart 1`): Rules → **Automatisations** → new: *When* Interrupteur Entrée · Power = 2, *Then* a Récepteur radio switch on, a delay of 300 s with *restart*, the same switch off; saved: the boot log shows `TFL: automations started (2 rules)`; with the interface **closed**, a press switches it on, it goes off 5 minutes after the **last** press; `Restart 1`: still working; a Tuya DP as trigger (a pergola switched from the Smart Life app); a condition (all/any) that is not met: nothing happens; switch it off, **Previous version**; `Heap` at rest with and without automations
+- [ ] v0.2, simple mode of the automations (7 December 2026, test build, interface only: no `.tapp` to install again): Rules → **Automatisations** → **New automation** opens the simple dialog. (1) *When* Interrupteur Entrée *is pressed once*: it shows `Power = 2` (**check the table of the SNZB-01P: once, twice, held**, else **Learn** and press), *Then* turn on two lights; saved, a press switches them on with the interface closed. (2) *When* a Tuya or Zigbee mains device *reconnects* (switch it off and on at the wall), *If* it *is on*, *Then* turn it off (**is the state right just after the reconnection?**). (3) *When* the button *is pressed twice*, *If* a lamp *is on*, *Then* turn off these lights, *Else* turn on these lights: two presses in a row alternate. Reopen each with **Modify** (simple mode again), **Advanced mode** and back, the *Else* line on the tile; an automation with a delay opens in advanced and **Simple mode** is greyed out
 - [ ] v0.2, Zigbee card sliders (23 November 2026, test build): a dimmable Zigbee lamp's card shows **Intensité** (and **Température de couleur** if it has `CT`) at its current level; moving it changes the lamp, and the lamp's report keeps the slider there
 - [ ] v0.2, pickers from the catalogue (23 November 2026, test build; Guillaume: the Récepteur radio's DPs and the clamp left out of the command lists, its card still showing its readings, **checked**; Zigbee `Dimmer` value **KO**, being looked into): in a new rule, the command list of Récepteur radio offers `switch_2 (switch) · allumer`..., `countdown_1 … (0-86399)`, `relay_status = memory`; Pince offers none of its readings; a Zigbee lamp offers `Dimmer … (0-254)`: picked in the free form, the text opens with 127 to change; in the guided mode a field asks for the value; the saved rule works
 - [x] v0.2, Tuya product (22 November 2026, checked on the gateway by Guillaume, test build, **`.tapp` installed again**, `Restart 1`): Récepteur radio's sheet shows *Quad switch* first (probable) before any scan, then **Identify**: its product id appears after about 10 s, the quad switch stays first; Entrée-Porche: *CCT lightbulb* (probable, same product id); the **Catalogue** column names the DPs (`light · brightness · integer 10-1000`...); the link opens the tuya-local file; `Heap` during the scan
