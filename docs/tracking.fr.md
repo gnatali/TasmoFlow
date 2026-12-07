@@ -52,6 +52,30 @@ Cahier des charges (en français, hors du dépôt) :
   [plan de test](architecture.fr.md#plan-de-test-sur-la-passerelle) sur la ZB-GW03 (v0.1 et les
   nouveaux de la v0.2). Mémoire avec l'API des règles mesurée le 11 novembre (plus bas).
 
+## À valider sur la passerelle (liste du 7 décembre 2026)
+
+Guillaume les fait plus tard ; détails et résultats attendus dans le
+[plan de test](architecture.fr.md#plan-de-test-sur-la-passerelle) (points `[ ]`). Build de test
+actuel : `0.2.0-dev.50fbd2a` (installé, l'écran Automatisations s'ouvre).
+
+1. **Automatisations** (23 novembre) : bouton `Power = 2` allume un interrupteur du Récepteur radio,
+   éteint 5 minutes après le **dernier** appui (délai avec *relancer*), interface fermée, puis après
+   `Restart 1` ; un déclencheur sur un DP Tuya (un seul appareil) ; une condition non remplie (rien ne
+   se passe) ; tuile désactivée ; *Version précédente* ; journal `TFL: automations started (N rules)`.
+2. **Mémoire avec automatisations** : `Heap` après `Br tasmota.gc()`, 5 minutes après `Restart 1`,
+   interface fermée, avec et sans automatisation enregistrée (budget 15 Ko au repos).
+3. **Pickers, point 3 KO** : `Dimmer` Zigbee proposé *sans valeur* ; il faut le nom de la lampe et
+   la réponse de `ZbStatus3 <adresse>`.
+4. **Curseurs des cartes Zigbee** : Intensité / Température de couleur pilotent la lampe et la suivent.
+5. **Fiches détails** : Zigbee (Interrupteur Entrée) et Tuya (Pergola 1), *Identifier* et la section
+   **Produit** issue du catalogue.
+6. **Anciens points v0.2** : noms avec les vrais appareils et `SetOption83` (A4), mode guidé avec le
+   vrai bouton (B2), déclencheurs *connecté* Zigbee et Tuya (C1, C2), bandeau des règles en conflit,
+   cas d'échec de la mise à jour (coupure pendant le transfert, `sha256` faux) (D).
+7. **Points v0.1 restants** : cartes Tuya face à `TuyaStatus` et changements en moins de 2 s, section
+   Tuya quand le driver est absent ou désactivé, `/tf?w=1` sans mot de passe, état d'une autre
+   passerelle, `TuyaConfig` sous le seuil de 32 Ko, T5 avec un appareil **Tuya Wi-Fi**.
+
 ## Historique
 
 | Date | Étape |

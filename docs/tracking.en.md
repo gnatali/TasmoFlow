@@ -45,6 +45,30 @@ Specification (French, outside the repository):
   [test plan](architecture.en.md#test-plan-on-the-gateway) on the ZB-GW03 (v0.1 and the new v0.2
   ones). Memory with the rule API measured on 11 November (below).
 
+## To validate on the gateway (list of 7 December 2026)
+
+Guillaume does these later; details and expected results in the
+[test plan](architecture.en.md#test-plan-on-the-gateway) (`[ ]` items). Current test build:
+`0.2.0-dev.50fbd2a` (installed, the Automatisations screen opens).
+
+1. **Automations** (23 November): button `Power = 2` lights a Récepteur radio switch, off 5 minutes
+   after the **last** press (delay with *restart*), interface closed, again after `Restart 1`; a Tuya
+   DP trigger (one device only); a condition not met (nothing happens); tile switched off; *Previous
+   version*; log `TFL: automations started (N rules)`.
+2. **Memory with automations**: `Heap` after `Br tasmota.gc()`, 5 minutes after `Restart 1`,
+   interface closed, with and without automations saved (budget 15 KB at rest).
+3. **Pickers, point 3 KO**: Zigbee `Dimmer` offered *without a value*; needs the lamp's name and its
+   `ZbStatus3 <address>` answer.
+4. **Zigbee card sliders**: Intensité / Température de couleur move the lamp and follow it.
+5. **Details sheets**: Zigbee (Interrupteur Entrée) and Tuya (Pergola 1), *Identify* and the
+   **Product** section from the catalogue.
+6. **Older v0.2 items**: names with real devices and `SetOption83` (A4), guided mode with the real
+   button (B2), *connected* triggers Zigbee and Tuya (C1, C2), clashing rules banner, update failure
+   cases (power cut during the transfer, wrong `sha256`) (D).
+7. **v0.1 items left**: Tuya cards against `TuyaStatus` and changes within 2 s, Tuya section when the
+   driver is absent or disabled, `/tf?w=1` without a password, another gateway's status, `TuyaConfig`
+   below the 32 KB threshold, T5 with a **Tuya Wi-Fi** device.
+
 ## History
 
 | Date | Step |
